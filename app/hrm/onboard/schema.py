@@ -148,7 +148,8 @@ def create_and_seed(conn):
     from app.hrm.recruit.schema import add_columns
     conn.executescript(SCHEMA)
     conn.commit()
-    add_columns(conn, (("prob_appeals", "waived", "INTEGER DEFAULT 0"),))   # 'no appeal' recorded by HR
+    add_columns(conn, (("prob_appeals", "waived", "INTEGER DEFAULT 0"),    # 'no appeal' recorded by HR
+                       ("hrm_onb_plans", "exit_id", "INTEGER")))           # the P2.5 exit a dismissal opened
     # ---- HR lane J: import staging, candidate files, survey answers, IT hand-offs ----
     from app.hrm.recruit.extras_j import create as _j_create
     _j_create(conn)

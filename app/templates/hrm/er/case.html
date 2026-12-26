@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hrm/_wfr.html" import wfr %}
+{% from "hrm/_wfr.html" import wfa, wfr %}
 {% import "hrm/core/_ui.html" as ui with context %}
 {% block title %}{{ c.ref }}{% endblock %}
 {% set back_parent = url_for('hrm_er.cases') %}
@@ -23,7 +23,7 @@
 
 {% if d.rules.status != 'confirmed' %}
 <div class="hra-blocked"><b data-i18n="hrm.er.blocked.title">Needs HR / Legal confirmation</b> —
-  <span data-i18n="hrm.er.blocked.body">The sanction ladder and the notice, answer and appeal periods are not confirmed against the Egyptian Labour Law yet. Decisions can be recorded, but nothing is sent to payroll until they are confirmed.</span></div>
+  <span data-i18n="hrm.er.blocked.body">The sanction ladder and the notice, answer and appeal periods are not confirmed against the Egyptian Labour Law yet. Until they are confirmed with a day limit, no deduction or suspension in days can be decided and nothing is sent to payroll; the other outcomes stay available.</span></div>
 {% endif %}
 
 <div class="grid cols-2 mt-4">
@@ -32,7 +32,7 @@
       <dt data-i18n="hrm.core.c.name">Name</dt><dd>{{ d.emp.display_name if d.emp else '—' }} <span class="muted" dir="ltr">{{ d.emp.employee_code if d.emp }}</span></dd>
       <dt data-i18n="hrm.core.c.department">Department</dt><dd>{{ (d.emp.dept if d.emp) or '—' }}</dd>
       <dt data-i18n="hrm.er.f.owner">Handler</dt><dd>{{ d.owner_name or '—' }}</dd>
-      <dt data-i18n="hrm.er.f.raised_by">Raised by (optional)</dt><dd>{{ c.raised_by_name or ('—' if not c.raised_by_employee_id else '') }}{% if c.raised_by_employee_id %}<span data-i18n="hrm.er.self_raised">The employee (self-service)</span>{% endif %}</dd>
+      <dt data-i18n="hrm.er.f.raised_by">Raised by (optional)</dt><dd>{% if c.raised_by_employee_id and c.raised_by_employee_id == c.employee_id %}<span data-i18n="hrm.er.self_raised">The employee (self-service)</span>{% else %}{{ c.raised_by_name or '—' }}{% if c.raised_by_employee_id %} · <span data-i18n="hrm.er.mgr_raised">Line manager</span>{% endif %}{% endif %}</dd>
       <dt data-i18n="hrm.core.c.opened">Opened</dt><dd>{{ c.created_at|lt }}</dd>
     </dl>
   </div></div>
@@ -64,9 +64,12 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="grid cols-2">
         <div class="field"><label for="outcome" data-i18n="hrm.er.f.outcome">Outcome</label><select id="outcome" name="outcome" required>
-          {% for o in d.outcomes %}<option value="{{ o }}" data-i18n="hrm.er.out.{{ o }}">{{ o|replace('_', ' ') }}</option>{% endfor %}</select></div>
+          {% for o in d.outcomes %}<option value="{{ o }}" {{ 'disabled' if d.days_blocked and o in day_outcomes }} data-i18n="hrm.er.out.{{ o }}">{{ o|replace('_', ' ') }}</option>{% endfor %}</select></div>
         <div class="field"><label for="days" data-i18n="hrm.er.f.days">Days (deduction / suspension only)</label><input id="days" name="days" inputmode="decimal" dir="ltr"{% if d.rules.max_days %} placeholder="&le; {{ d.rules.max_days }}"{% endif %}></div>
+        <div class="field"><label for="hold_until" data-i18n="hrm.er.f.hold_until">Held back until (postponed increment / withheld bonus)</label><input id="hold_until" name="hold_until" type="date" min="{{ today }}"></div>
+        <div class="field"><label for="suspend_from" data-i18n="hrm.er.f.suspend_from">Suspended from (suspension only): the working days from this date become days off, so only the penalty is deducted</label><input id="suspend_from" name="suspend_from" type="date" min="{{ today }}"></div>
       </div>
+      {% if d.days_blocked %}<p class="muted mt-4" style="font-size:14px"><span data-i18n="hrm.er.err.days_blocked">A deduction or suspension in days waits until HR and Legal confirm the rules and the day limit in the disciplinary rules.</span>{% if can_settings %} <a href="{{ url_for('hrm_er.settings') }}" data-i18n="hrm.er.nav.settings">Disciplinary rules</a>{% endif %}</p>{% endif %}
       <div class="field mt-4"><label for="rationale" data-i18n="hrm.er.f.rationale">Reasons for the decision (the employee reads these)</label><textarea id="rationale" name="rationale" rows="4" maxlength="4000" required></textarea></div>
       {% if d.conflicted %}
       <div class="hra-blocked mt-4" data-i18n="hrm.er.conflict.help">You gathered evidence in this case. Deciding it yourself needs a written reason why nobody independent can decide; it is recorded and shown to the employee.</div>
@@ -107,6 +110,8 @@
     {% if c.appealed_at %}<dt data-i18n="hrm.er.f.grounds">Grounds of appeal</dt><dd style="white-space:pre-wrap">{{ c.appeal_grounds|ut }}</dd>{% endif %}
     {% if c.appeal_outcome %}<dt data-i18n="hrm.er.f.appeal_outcome">Appeal outcome</dt><dd><b data-i18n="hrm.er.out.{{ c.appeal_outcome }}">{{ c.appeal_outcome }}</b>{% if c.appeal_days %} · <span dir="ltr">{{ c.appeal_days }}</span> <span data-i18n="hrm.er.days">days</span>{% endif %} — {{ c.appeal_text|ut }} · {{ c.appeal_decided_at|lt }}</dd>{% endif %}
     {% if d.eff_days %}<dt data-i18n="hrm.er.eff_days">Days in force</dt><dd dir="ltr">{{ d.eff_days }}</dd>{% endif %}
+    {% if c.suspend_dates %}<dt data-i18n="hrm.er.suspend_dates">Days of the suspension</dt><dd><bdi dir="ltr">{{ c.suspend_dates|replace(',', ', ') }}</bdi></dd>{% endif %}
+    {% if c.hold_until %}<dt data-i18n="hrm.er.hold_until">Held back until</dt><dd><bdi>{{ c.hold_until }}</bdi></dd>{% endif %}
     {% if c.penalty_id %}<dt data-i18n="hrm.er.payroll">Payroll</dt><dd><span data-i18n="hrm.er.penalty_sent">Sent to the payroll penalty ledger for</span> <span dir="ltr">{{ c.penalty_period }}</span></dd>{% endif %}
   </dl>
   <div class="flex gap wrap mt-4">
@@ -121,6 +126,7 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="acts"><input name="reason" maxlength="300" data-i18n-ph="hrm.er.close_ph" placeholder="Closing note (optional)"><button class="btn btn-ghost" data-i18n="hrm.er.close">Close the case</button></div>
     </form>{% endif %}
+    {% if d.can_exit %}<a class="btn btn-primary" href="{{ url_for('hrm_exit.exit_new', employee_id=c.employee_id) }}" data-i18n="hrm.er.open_exit">Open the exit</a>{% endif %}
     {% if d.can_penalty %}
     <form method="post" action="{{ url_for('hrm_er.case_penalty', cid=c.id) }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -153,13 +159,15 @@
       <select id="owner_user_id" name="owner_user_id">{% for o in d.owners %}<option value="{{ o.id }}" {{ 'selected' if o.id == c.owner_user_id }}>{{ o.full_name or o.username }}</option>{% endfor %}</select>
       <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.er.assign_btn">Assign</button></div>
     </form>
-    <form method="post" action="{{ url_for('hrm_er.case_evidence', cid=c.id) }}" class="hra-act">
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('hrm_er.case_evidence', cid=c.id) }}" class="hra-act">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <b data-i18n="hrm.er.ev.add">Add evidence</b>
       <select name="kind" aria-label="Kind">{% for k in evidence_kinds %}<option value="{{ k }}" data-i18n="hrm.er.ev.{{ k }}">{{ k }}</option>{% endfor %}</select>
       <input name="description" maxlength="300" required data-i18n-ph="hrm.er.ev.desc_ph" placeholder="What it is">
       <input name="doc_ref" maxlength="200" data-i18n-ph="hrm.er.ev.ref_ph" placeholder="Where the original is kept (optional)">
       <textarea name="body" rows="2" maxlength="4000" data-i18n-ph="hrm.er.ev.body_ph" placeholder="Statement or observation (optional)"></textarea>
+      <label for="ev_file" data-i18n="hrm.file.pick">Photo or paper (optional): PDF, PNG or JPEG, up to 5 MB</label>
+      <input id="ev_file" type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg">
       <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.er.ev.add">Add evidence</button></div>
     </form>
   </div></div>
@@ -184,6 +192,7 @@
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.er.evidence">Evidence</h3><span class="badge-count">{{ d.evidence|length }}</span></div><div class="panel-pad">
     <ul class="hra-steps">{% for e in d.evidence %}
       <li><span class="tag" data-i18n="hrm.er.ev.{{ e.kind }}">{{ e.kind }}</span><b>{{ e.description|ut }}</b><span class="muted">{{ e.added_by_name }} · {{ e.created_at|lt }}</span>
+        {% if e.file_name %}<a href="{{ url_for('hrm_er.case_evidence_file', cid=c.id, eid=e.id) }}?view=1" target="_blank" rel="noopener"><bdi>{{ e.file_name }}</bdi></a>{% endif %}
         {% if e.doc_ref %}<div style="flex:1 1 100%" class="muted">{{ e.doc_ref }}</div>{% endif %}{% if e.body %}<div style="flex:1 1 100%;white-space:pre-wrap">{{ e.body|ut }}</div>{% endif %}</li>
     {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
   </div></div>
@@ -201,7 +210,7 @@
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.wf.title">Workflow</h3></div><div class="panel-pad">
     <ul class="hra-steps">{% for h in history %}
       <li><b>{% if h.from_step %}<span data-i18n="hrm.er.step.{{ h.from_step }}">{{ h.from_step }}</span>{% endif %}{% if h.to_step %} → <span data-i18n="hrm.er.step.{{ h.to_step }}">{{ h.to_step }}</span>{% endif %}</b>
-        <span class="tag">{{ h.action }}</span><span class="muted">{{ h.actor }} · {{ h.at|lt }}</span>{% if h.reason %}<div style="flex:1 1 100%">{{ wfr(h.action, h.reason) }}</div>{% endif %}</li>
+        <span class="tag">{{ wfa(h.action) }}</span><span class="muted">{{ h.actor }} · {{ h.at|lt }}</span>{% set why = wfr(h.action, h.reason) %}{% if why %}<div style="flex:1 1 100%">{{ why }}</div>{% endif %}</li>
     {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
   </div></div>
 </div>

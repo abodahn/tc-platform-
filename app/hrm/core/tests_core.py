@@ -7,6 +7,7 @@ Covers the PPTX workflow paths (approve path, every reject-goto, conditions),
 permissions / IDOR / masking, and the calculations (pct, Decimal, notice, leave payout).
 """
 import io
+import json
 import os
 import sys
 import tempfile
@@ -291,6 +292,9 @@ def _run(app):
                                                                                              "employee_name": "x"}).status_code == 403)
     S.add_bank(emp["TA-1"], {"channel": "bank", "bank_code": "DEMO", "account": "1234567890123", "valid_from": "2026-01-01"},
                U("ta.pers"))
+    from app.hrm.core import confirm as CF         # a new account waits for a second person with pay access
+    check("bank: waits for a second person", not S.employee_file(U("ta.pers"), emp["TA-1"])["bank"]
+          and CF.decide_bank(CF.bank_waiting(c, emp["TA-1"])["id"], True, U("ta.hrm")) is None)
     f_admin = S.employee_file(U("ta.admin"), emp["TA-1"])
     f_pers = S.employee_file(U("ta.pers"), emp["TA-1"])
     check("masking: bank account masked without hrm_sensitive_view", "0123" in f_admin["bank"][0]["account"]
@@ -329,7 +333,14 @@ def _run(app):
     c.execute("UPDATE hrm_settings SET value='yes' WHERE key='letter_salary_amounts'")
     c.commit()
     e1.get("/hr/me/salary-letter.pdf")
-    check("self-service: salary certificate shows the basic once allowed",
+    check("self-service: the basic is never printed as the gross",
+          one("SELECT detail FROM audit_logs WHERE action='hrm_letter_salary' ORDER BY id DESC LIMIT 1")["detail"].endswith("amount=no"))
+    c.execute("INSERT INTO hrm_pay_runs (period, version, status) VALUES ('2026-01', 1, 'locked')")
+    c.execute("INSERT INTO hrm_pay_run_emps (run_id, employee_id, gross, net) SELECT id, ?, '9000.00', '8000.00' "
+              "FROM hrm_pay_runs WHERE period='2026-01'", (emp["TA-1"],))
+    c.commit()
+    e1.get("/hr/me/salary-letter.pdf")
+    check("self-service: salary certificate shows the gross once a payroll is locked",
           one("SELECT detail FROM audit_logs WHERE action='hrm_letter_salary' ORDER BY id DESC LIMIT 1")["detail"].endswith("amount=yes"))
     check("self-service: an unlinked user gets no salary letter", plain.get("/hr/me/salary-letter.pdf").status_code == 404)
     check("birthdays: an unlinked account without HR rights sees none on /hr/me",
@@ -591,6 +602,10 @@ def _run(app):
     check("P2.4 FM reject -> back to the HR Manager", act("ta.fm", "factory_manager", i2, "reject", "budget")["ok"]
           and open_steps(i2) == ["hr_manager"])
     act("ta.hrm", "hr_manager", i2)
+    check("P2.4 the FM approval needs a saved signature",
+          act("ta.fm", "factory_manager", i2).get("error") == "hrm.pay.err.signature_required")
+    c.execute("UPDATE users SET sig_png='data:image/png;base64,demo' WHERE username='ta.fm'")
+    c.commit()
     act("ta.fm", "factory_manager", i2)
     act("ta.pers", "update_record", i2)
     check("P2.4 salary written effective-dated as Decimal", k.salary_on(c, emp["TA-2"], today)["basic"]["amount"] == Decimal("6000.00")
@@ -700,8 +715,13 @@ def _run(app):
     act("ta.fin", "settlement", ix)
     check("P2.5 settlement stored on the exit", one("SELECT settlement_json FROM hrm_exits WHERE id=?", (xid,))["settlement_json"])
     check("P2.5 withdrawing is HR's act (Finance refused)", X.cancel(U("ta.fin"), xid, "x") == "hrm.exit.err.forbidden")
+    r = e1.get(f"/hr/exits/{xid}")
+    check("P2.5 the employee follows their exit but not a settlement that is not approved yet", r.status_code == 200
+          and "hrm.exit.settlement" not in r.get_data(as_text=True))
     act("ta.pers", "assets_access", ix)
     xr = one("SELECT * FROM hrm_exits WHERE id=?", (xid,))
+    check("P2.5 'Revoke access' closes the platform account and its sessions at once", U("ta.e1")["is_active"] == 0
+          and (U("ta.e1")["session_epoch"] or 0) >= 1 and xr["access_closed_at"])
     check("P2.5 access revoked (fingerprint, card, SI cancelled) recorded", xr["revoked_json"] and '"by": "ta.pers"' in xr["revoked_json"]
           and '"fingerprint": true' in xr["revoked_json"])
     check("P2.5 no withdrawal once access is revoked", X.cancel(U("ta.pers"), xid, "taken back") == "hrm.exit.err.revoked")
@@ -725,18 +745,28 @@ def _run(app):
           one("SELECT revoked_json FROM hrm_exits WHERE id=?", (xid,))["revoked_json"])
     check("P2.5 HR manager approve -> final payment", act("ta.hrm", "hr_manager", ix)["ok"] and open_steps(ix) == ["final_payment"]
           and one("SELECT status FROM hrm_exits WHERE id=?", (xid,))["status"] == "approved")
-    r = e1.get(f"/hr/exits/{xid}")
-    check("P2.5 the employee follows their exit but never sees the settlement", r.status_code == 200
-          and "hrm.exit.settlement" not in r.get_data(as_text=True))
     check("P2.5 a colleague cannot open it (IDOR)", client("ta.e2").get(f"/hr/exits/{xid}").status_code == 404)
     check("P2.5 Payroll sees the worksheet on its final-payment step", "hrm.exit.settlement" in
           client("ta.pay").get(f"/hr/exits/{xid}").get_data(as_text=True))
-    k.leave_entry(c, emp["TA-1"], "annual", "accrual", Decimal("1.75"), "2026-02-01", by="test")   # after approval
+    k.leave_entry(c, emp["TA-1"], "annual", "accrual", Decimal("1.75"), "2026-02-01", ref="demo-late", by="test")
+    c.commit()
+    check("P2.5 a balance that changed after the approval stops the payment: Finance recalculates first",
+          act("ta.pay", "final_payment", ix).get("error") == "hrm.exit.err.stale")
+    c.execute("DELETE FROM hrm_leave_ledger WHERE ref='demo-late'")
     c.commit()
     fut_ch, _ = mk("ta.mgr", employee_id=emp["TA-1"], kind="transfer", dept_id=org["D1"], section_id=org["S1"],
                    effective_date=(today + timedelta(days=20)).isoformat())
     c.commit()
-    check("P2.5 final payment -> Exit Completed", act("ta.pay", "final_payment", ix)["ok"] and wf.state(ix)["status"] == "completed")
+    check("P2.5 final payment is refused until the payment is on record",
+          act("ta.pay", "final_payment", ix).get("error") == "hrm.exit.err.pay_missing")
+    r = client("ta.pay").post(f"/hr/exits/{xid}/payment", data={
+        "_csrf": "tok", "outcome": "paid", "method": "bank", "date": today.isoformat(), "reference": "DEMO-TR-1"})
+    check("P2.5 recording the payment -> Exit Completed", r.status_code == 302 and wf.state(ix)["status"] == "completed",
+          wf.state(ix)["status"])
+    xr = one("SELECT * FROM hrm_exits WHERE id=?", (xid,))
+    check("P2.5 the payment is stored: the approved total, method, date, reference",
+          xr["pay_amount"] == json.loads(xr["settlement_json"])["total"] and (xr["pay_method"], xr["pay_date"], xr["pay_ref"])
+          == ("bank", today.isoformat(), "DEMO-TR-1"))
     e1row = one("SELECT * FROM prob_employees WHERE id=?", (emp["TA-1"],))
     check("P2.5 completion: exited, inactive, exit date", e1row["employment_status"] == "exited" and e1row["active"] == 0
           and e1row["exit_date"] == today.isoformat())
@@ -744,7 +774,7 @@ def _run(app):
           one("SELECT COUNT(*) AS n FROM hrm_assignments WHERE employee_id=? AND valid_to IS NULL", (emp["TA-1"],))["n"] == 0
           and one("SELECT COUNT(*) AS n FROM hrm_salaries WHERE employee_id=? AND valid_to IS NULL", (emp["TA-1"],))["n"] == 0)
     pay = one("SELECT days FROM hrm_leave_ledger WHERE employee_id=? AND entry_kind='payout'", (emp["TA-1"],))
-    check("P2.5 completion: the payout is the approved worksheet's days (12.5), not a fresh balance",
+    check("P2.5 completion: the payout is the approved worksheet's days (12.5)",
           pay and Decimal(pay["days"]) == Decimal("-12.5"), pay)
     check("P2.5 completion: an open job change is cancelled with the exit",
           one("SELECT status FROM hrm_changes WHERE id=?", (fut_ch,))["status"] == "cancelled")
@@ -777,7 +807,12 @@ def _run(app):
           and nns({"kind": "resignation"}, {}) and not nns({"kind": "resignation", "notice_served": True}, {}))
     ix2 = x2["wf_instance_id"]
     act("ta.mgr", "confirm_lwd", ix2)
-    act("ta.pers", "clearance", ix2, data={"notice_served": True})
+    check("P2.5 a short notice is accepted as served only with a reason",
+          act("ta.pers", "clearance", ix2, data={"notice_served": True}).get("error") == "hrm.exit.err.waive_reason")
+    act("ta.pers", "clearance", ix2, reason="Demo: agreed with the manager", data={"notice_served": True})
+    check("P2.5 the waiver keeps its reason and days", one("SELECT notice_waive_reason AS r FROM hrm_exits WHERE id=?",
+          (xid2,))["r"] == "Demo: agreed with the manager"
+          and X.notice_info(one("SELECT * FROM hrm_exits WHERE id=?", (xid2,)))["waived"] == 18)
     for un, step in (("ta.it", "clr_it"), ("ta.mgr", "clr_production"), ("ta.pers", "clr_assets"), ("ta.fin", "clr_finance"),
                      ("ta.pers", "clr_hr")):
         act(un, step, ix2)
@@ -797,6 +832,9 @@ def _run(app):
         act("ta.pers", "assets_access", ix2)
     finally:
         S.today = real_today
+    check("P2.5 the account closes with the access", U("ta.e2")["is_active"] == 0)
+    c.execute("UPDATE users SET is_active=1, session_epoch=0 WHERE username='ta.e2'")     # reused by later checks
+    c.commit()
     act("ta.hrm", "hr_manager", ix2)
     res = act("ta.pay", "final_payment", ix2)
     check("P2.5 final payment is refused before the last working day", res.get("error") == "hrm.exit.err.lwd_future", res)
@@ -841,6 +879,11 @@ def _run(app):
     # ===================== 10. rules page + cross-surface ===============================
     r = hrm.post("/hr/settings/lifecycle", data={"_csrf": "tok", "p24_fm_threshold_pct": "12.5", "p25_notice_days": "45",
                                                  "p25_notice_effective_from": "2026-12-01", "contract_reminder_days": "45"})
+    # HR's own limit waits for the factory manager / CEO
+    wait = CF.threshold_waiting(c)
+    check("rules: the raise limit waits for the factory manager", wf._settings()["p24_fm_threshold_pct"] != "12.5" and wait
+          and CF.decide_threshold(wait["id"], True, U("ta.hrm")) == "hrm.core.err.second_person"
+          and CF.decide_threshold(wait["id"], True, U("ta.fm")) is None)
     st = wf._settings()
     check("rules: editing the notice period puts it back to BLOCKED", st["p25_notice_days"] == "45"
           and st["p25_rules_status"] == "blocked" and st["p24_fm_threshold_pct"] == "12.5")

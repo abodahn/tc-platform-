@@ -2,6 +2,7 @@
   /hr/compliance/audits[/new|/<id>]   audits, checklist, findings (CAP) and owned actions
   /hr/ethics                          report anonymously (any signed-in user) -> a case key, shown once
   /hr/ethics/follow                   follow up with the key (POST only: the key never sits in a URL)
+  /hr/ethics/paper                    the ethics officer types in a report that came on paper
   /hr/ethics/inbox, /hr/ethics/reports/<id>   the ethics officer's triage, status, private note, reply
 """
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
@@ -174,7 +175,23 @@ def ethics_follow():
 def ethics_inbox():
     f = {k: request.args.get(k, "") for k in ("status", "category")}
     return render_template("hrm/compliance/ethics_inbox.html", rows=C.inbox(current_user(), f), f=f,
-                           statuses=C.ETHICS_STATUSES, categories=C.ETHICS_CATEGORIES, active="hrm_ethics_inbox")
+                           statuses=C.ETHICS_STATUSES, categories=C.ETHICS_CATEGORIES,
+                           can_manage=C.user_has_permission(current_user(), "hrm_ethics_manage"),
+                           active="hrm_ethics_inbox")
+
+
+@bp.route("/ethics/paper", methods=["GET", "POST"])
+@login_required
+@permission_required("hrm_ethics_manage")
+def ethics_paper():
+    if request.method == "POST":
+        key, err = C.submit_paper(current_user(), request.form)
+        if not err:
+            return render_template("hrm/compliance/ethics_done.html", key=key, paper=True, active="hrm_ethics_inbox"), 200, \
+                {"Cache-Control": "no-store"}
+        flash(err, "error")
+    return render_template("hrm/compliance/ethics.html", form=request.form, categories=C.ETHICS_CATEGORIES, paper=True,
+                           active="hrm_ethics_inbox")
 
 
 @bp.route("/ethics/reports/<int:rid>", methods=["GET", "POST"])

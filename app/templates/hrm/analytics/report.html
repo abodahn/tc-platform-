@@ -32,7 +32,7 @@
       <thead><tr>{% for k, i18n, en, kind in r.columns %}<th class="{{ 'num' if kind in ('int', 'dec', 'pct', 'money') }}" data-i18n="{{ i18n }}">{{ en }}</th>{% endfor %}</tr></thead>
       <tbody>
       {% for row in r.rows %}
-        <tr>{% for k, i18n, en, kind in r.columns %}<td class="{{ 'num' if kind in ('int', 'dec', 'pct', 'money') }}">{{ m.val(row[k], kind) }}</td>{% endfor %}</tr>
+        <tr>{% for k, i18n, en, kind in r.columns %}<td class="{{ 'num' if kind in ('int', 'dec', 'pct', 'money') }}">{{ m.val(row[k], kind, k) }}</td>{% endfor %}</tr>
       {% else %}
         <tr><td colspan="{{ r.columns|length }}" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.an.empty">Nothing in this period.</td></tr>
       {% endfor %}

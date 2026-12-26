@@ -30,6 +30,9 @@
         <input name="reminder_offsets" value="{{ settings.reminder_offsets }}"></div>
       <div class="field"><label data-i18n="prob.settings.sla">Manager SLA (days) before HR escalation</label>
         <input type="number" name="manager_sla_days" min="1" value="{{ settings.manager_sla_days }}"></div>
+      <div class="field"><label data-i18n="prob.settings.max_days">Longest probation in days, extensions included</label>
+        <input type="number" name="max_probation_days" min="1" value="{{ settings.max_probation_days }}">
+        <div class="muted" style="font-size:12px" data-i18n="prob.settings.max_days_hint">Empty = no limit is checked. HR / Legal confirms the figure.</div></div>
     </div>
     <div class="panel-pad" style="padding-top:0"><button class="btn btn-primary" data-i18n="prob.action.save">Save settings</button></div>
   </div>

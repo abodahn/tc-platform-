@@ -86,8 +86,9 @@ def save_org(kind, form, user, row_id=None):
     return True, None
 
 
-# HR personnel (job changes / records) and HR admin may confirm who an employee's account is.
-LINK_PERMS = ("hrm_core_manage", "hrm_changes_manage")
+# Who may confirm that an account belongs to an employee: the link opens that person's pay, papers
+# and approvals, so it is the HR manager / HR admin, never the personnel clerk (HRC-03).
+LINK_PERMS = ("hrm_core_manage",)
 
 
 def link_user(emp_id, user_id, actor):
@@ -103,14 +104,29 @@ def link_user(emp_id, user_id, actor):
             return False, "not_found"
         if actor.get("id") in (user_id, e["user_id"]):
             return False, "self_link"      # nobody confirms or removes their own identity link
+        from app.hrm.core.services import access
+        if access(actor, dict(e), conn) != "hr":
+            return False, "forbidden"      # the link opens this file and payslip: only for files the actor may open
         if user_id and not conn.execute("SELECT id FROM users WHERE id=?", (user_id,)).fetchone():
             return False, "not_found"
+        if user_id and e["user_id"] and e["user_id"] != user_id:
+            return False, "already_linked"           # unlink first: a link is never replaced silently
+        if user_id and conn.execute("SELECT id FROM prob_employees WHERE user_id=? AND id<>?", (user_id, emp_id)).fetchone():
+            return False, "already_linked"
         for old in {e["user_id"], user_id} - {None}:      # one employee per account, one account per employee
             conn.execute("UPDATE prob_employees SET user_id=NULL WHERE user_id=?", (old,))
             conn.execute("UPDATE users SET hrm_link_verified=0 WHERE id=?", (old,))
         if user_id:
             conn.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (user_id, emp_id))
             conn.execute("UPDATE users SET hrm_link_verified=1 WHERE id=?", (user_id,))
+        who = conn.execute("SELECT username FROM users WHERE id=?", (user_id or e["user_id"],)).fetchone()
+        if who:                                      # the account owner always knows
+            now = utcnow()
+            conn.execute("INSERT INTO notifications (severity, module, title, message, target_user, link, ext_key, "
+                         "created_at) VALUES ('info','hrm',?,?,?,'/hr/me',?,?)",
+                         ("HR file linked to your account" if user_id else "HR file unlinked from your account",
+                          f"By {actor.get('username')}. Tell HR if this is not your file.", who["username"],
+                          f"hrm:link:{emp_id}:{user_id or 0}:{now}", now))
         conn.commit()
     except Exception:
         conn.rollback()

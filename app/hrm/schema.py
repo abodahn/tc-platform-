@@ -257,5 +257,13 @@ def create_and_seed(conn):
     for k, v in DEFAULT_SETTINGS.items():
         _try(conn, "INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) "
                    "VALUES (?,?,?,?)", (k, v, now, "system"))
+    # requisitions already running keep their pinned definition: their budget check becomes the HR
+    # manager's own task too (p11 v2), or the two-decisions rule would hand it to somebody else
+    was = '"key": "budget", "assignee": "role:hr_manager", "kind": "decision"'
+    _try(conn, "UPDATE hrm_wf_tasks SET kind='task' WHERE step_key='budget' AND kind='decision' AND status='open' AND "
+               "instance_id IN (SELECT id FROM hrm_wf_instances WHERE process_key='p11_requisition' AND status='open')")
+    _try(conn, "UPDATE hrm_wf_instances SET definition_json=REPLACE(definition_json, ?, ?) WHERE "
+               "process_key='p11_requisition' AND status='open' AND version=1",
+         (was, was.replace("decision", "task")))
     if have is not None:
         backfill_org(conn, now)

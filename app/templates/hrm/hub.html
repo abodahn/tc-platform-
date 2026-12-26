@@ -163,19 +163,23 @@
         {% endfor %}
       </ol>
       <a class="hl-fullmap" href="{{ url_for('hrm.flow') }}"><svg class="ico" aria-hidden="true"><use href="#i-map"></use></svg>{{ L('hrm.home.full_map') }}</a>
+      {% if others %}<p class="hl-note hl-pad">{{ L('hrm.home.other_open') }} <b><bdi>({{ others|sum(attribute=1) }})</bdi></b>: {% for k, n, ep in others %}<a href="{{ url_for(ep) }}">{{ L('hrm.proc.' ~ k) }} <bdi>({{ n }})</bdi></a>{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
     </div>
   </section>
   {% endif %}
 
   {# ---- waiting for me / me / my requests ---- #}
   <div class="hl-lower">
-    {% if role == 'mgr' or waiting %}
+    {% if role == 'mgr' or waiting or cards %}
     <section class="hl-blk hl-wait" id="hlWait" aria-labelledby="hlWaitT">
       <div class="hl-blk-h">
         <h2 id="hlWaitT">{{ L('hrm.home.waiting') }}</h2>
         {% if pending %}<span class="s">{{ T('hrm.home.wait_n.' ~ plural(pending))|replace('{n}', pending) }}{% if late %}{{ T('hrm.home.wait_late')|replace('{m}', late) }}{% endif %}</span>{% endif %}
         <a href="{{ url_for('hrm.approvals') }}">{{ L('hrm.home.all_inbox') }}</a>
       </div>
+      {% for key, n, endpoint in cards %}
+      <a class="hl-fullmap" href="{{ url_for(endpoint) }}"><svg class="ico" aria-hidden="true"><use href="#i-check"></use></svg>{{ L(key) }} <bdi>({{ n }})</bdi></a>
+      {% endfor %}
       {% if waiting %}
       <ul class="hl-ppl">
         {% for t in waiting %}{% set lt_ = t.due_at and t.due_at < now %}{% set emp = t.info.emp if t.info else None %}
@@ -198,7 +202,7 @@
         </li>
         {% endfor %}
       </ul>
-      {% else %}
+      {% elif 'hrm.home.card_confirm' not in cards|map(attribute=0) %}
       <p class="hrh-clear"><svg class="ico" aria-hidden="true"><use href="#i-check"></use></svg>{{ L('hrm.flow.waiting_empty') }}</p>
       {% endif %}
     </section>

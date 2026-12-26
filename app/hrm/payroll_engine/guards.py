@@ -21,6 +21,7 @@ class Issue:
     code: str
     employee_id: str
     message: str
+    detail: str = ""            # the figure or line it names, shown beside the translated text
 
     @property
     def blocking(self) -> bool:
@@ -36,17 +37,17 @@ def check_run(run: PayrollRun) -> list[Issue]:
                             "net does not reconcile to the component ledger"))
     if run.net < 0:
         issues.append(Issue(CRITICAL, "BR-046", eid,
-                            f"negative net pay ({run.net})"))
+                            f"negative net pay ({run.net})", str(run.net)))
     for c in run.components:
         if c.category == "EARNING" and c.amount < 0 and c.counts_to_net:
             issues.append(Issue(CRITICAL, "BR-046", eid,
-                                f"negative earning on {c.code} ({c.amount})"))
+                                f"negative earning on {c.code} ({c.amount})", f"{c.code} {c.amount}"))
         if c.status == "REVIEW":
             issues.append(Issue(CRITICAL, "VR-023", eid,
-                                f"{c.code} held for review"))
+                                f"{c.code} held for review", c.code))
         if c.status == "PENDING":
             issues.append(Issue(WARNING, "BR-048", eid,
-                                f"{c.code} pending source approval — not paid"))
+                                f"{c.code} pending source approval — not paid", c.code))
         if c.blocked_by:
             issues.append(Issue(INFO, c.blocked_by, eid,
                                 f"{c.code} blocked by open decision {c.blocked_by}"))

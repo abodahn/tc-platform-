@@ -81,7 +81,7 @@ def history(conn):
 
 def _valid_value(raw):
     """A scalar is a Decimal string; a scale is a JSON list of [upper|null, rate]."""
-    raw = (raw or "").strip()
+    raw = k.western(raw).strip()
     if not raw:
         return None, "value_required"
     if raw.startswith("["):
@@ -97,8 +97,7 @@ def _valid_value(raw):
             return None, "bad_value"
     try:
         from decimal import Decimal
-        Decimal(raw)
-        return raw, None
+        return format(Decimal(raw), "f"), None
     except Exception:
         return None, "bad_value"
 

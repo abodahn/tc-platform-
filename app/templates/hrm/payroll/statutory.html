@@ -7,7 +7,7 @@
 {% include "hrm/payroll/_head_block.html" %}
 {% include "hrm/payroll/_tabs.html" %}
 <div class="pay-stack">
-<div class="pay-warn" data-i18n="hrm.pay.stat.template">needs_official_template — the column layout must be confirmed against the official ETA / NOSI form by Finance/Legal before any file is submitted.</div>
+<div class="pay-warn" data-i18n="hrm.pay.stat.template">The column layout must be confirmed against the official ETA / NOSI form by Finance/Legal before any file is submitted.</div>
 <div class="panel">
   <div class="panel-pad">
     {% if locked %}
@@ -37,6 +37,31 @@
       {% endfor %}
       </tbody>
     </table>
+  </div>
+</div>
+{% endif %}
+{% if can('hrm_data_export') and show_amounts %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.form.title">Data for the official forms</h3></div>
+  <div class="panel-pad pay-stack">
+    <div class="sub" data-i18n="hrm.pay.form.sub">These files hold the data to copy into the official form. They are not the official form itself.</div>
+    <form method="get" action="{{ url_for('hrm_pay.statutory_form') }}" class="pay-inline">
+      <label><span data-i18n="hrm.pay.f.month">Month</span> <input type="month" name="month" required value="{{ this_month }}"></label>
+      <button data-file-download class="btn btn-ghost" name="form" value="SI_FORM_1" data-i18n="hrm.pay.form.f1">Form 1 - joiners</button>
+      <button data-file-download class="btn btn-ghost" name="form" value="SI_FORM_2" data-i18n="hrm.pay.form.f2">Form 2 - insured wages</button>
+      <button data-file-download class="btn btn-ghost" name="form" value="SI_FORM_6" data-i18n="hrm.pay.form.f6">Form 6 - leavers</button>
+    </form>
+    {% if years %}
+    <form method="get" action="{{ url_for('hrm_pay.statutory_form') }}" class="pay-inline">
+      <label><span data-i18n="hrm.pay.f.year">Year</span> <select name="year">{% for y in years %}<option>{{ y }}</option>{% endfor %}</select></label>
+      <button data-file-download class="btn btn-ghost" name="form" value="TAX_FORM_4" data-i18n="hrm.pay.form.f4">Form 4 - yearly tax reconciliation</button>
+    </form>
+    <form method="get" action="{{ url_for('hrm_pay.statutory_form') }}" class="pay-inline">
+      <label><span data-i18n="hrm.pay.f.year">Year</span> <select name="year">{% for y in years %}<option>{{ y }}</option>{% endfor %}</select></label>
+      <label><span data-i18n="hrm.pay.f.employee_code">Employee code</span> <input name="employee_code" required></label>
+      <button data-file-download class="btn btn-ghost" name="form" value="TAX_CERTIFICATE" data-i18n="hrm.pay.form.cert">Employee tax certificate</button>
+    </form>
+    {% endif %}
   </div>
 </div>
 {% endif %}

@@ -32,7 +32,7 @@
   <div class="panel-head"><h3 data-i18n="hrm.pay.adv.list">Advances</h3>
     <form method="get" class="pay-inline"><select name="status" aria-label="Status" onchange="this.form.submit()">
       <option value="" data-i18n="hrm.pay.all">All</option>
-      {% for s in ('in_approval', 'approved', 'disbursed', 'settled', 'rejected') %}<option value="{{ s }}" {% if status == s %}selected{% endif %} data-i18n="hrm.pay.ast.{{ s }}">{{ s }}</option>{% endfor %}
+      {% for s in ('in_approval', 'approved', 'disbursed', 'settled', 'rejected', 'cancelled') %}<option value="{{ s }}" {% if status == s %}selected{% endif %} data-i18n="hrm.pay.ast.{{ s }}">{{ s }}</option>{% endfor %}
     </select></form></div>
   <div class="panel-pad">
     {% if rows %}

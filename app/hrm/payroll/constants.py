@@ -16,6 +16,8 @@ RULE_SEED = [
     ("P-NET-FLOOR-ZERO", "0", "flag", "active", "BR-046", "0 = a negative net is a critical issue"),
     ("P-STATUTORY-ENABLED", "1", "flag", "active", "plan 7.10", "Employee SI + income tax are calculated"),
     ("P-SI-RATE", "0.11", "ratio", "blocked", _FIN, "Employee social insurance x insurance wage"),
+    ("P-SI-FLOOR", None, "EGP", "blocked", _FIN, "Lowest insurable wage: no value yet, so nothing is raised to it"),
+    ("P-SI-CEIL", None, "EGP", "blocked", _FIN, "Highest insurable wage: no value yet, so nothing is cut to it"),
     ("P-TAX-EXEMPT", "20000", "EGP/yr", "blocked", _FIN, "Annual personal exemption"),
     ("P-TAX-BRACKETS", [["40000", "0"], ["55000", "0.10"], ["70000", "0.15"], ["200000", "0.20"],
                         ["400000", "0.225"], ["1200000", "0.25"], [None, "0.275"]],
@@ -40,6 +42,13 @@ RULE_SEED = [
     # unpaid) unless HR decides they are fixed (0). Policy not given yet: blocked.
     ("P-ALW-PRORATE", "1", "flag", "blocked", "HR to confirm allowance proration",
      "1 = allowances x (30 - non-entitled days) / 30; 0 = fixed full-month allowances"),
+    ("P-RETRO-TAX", None, "flag", "blocked", _FIN,
+     "1 = a deduction that takes back pay of an earlier month lowers this month's taxable pay; 0 = it does not"),
+    ("P-TAX-YEAR-SETTLE", None, "flag", "blocked", _FIN,
+     "Income tax settled for the year in December and in a leaver's last month: 1 = exemption and bands for the "
+     "months worked; 2 = the full-year exemption and bands; 0 = no settlement"),
+    ("P-LOAN-CAP", "0.10", "ratio", "blocked", "OP-011 - Legal to confirm (labour law loan ceiling)",
+     "Most a month may deduct for loans, as a share of basic; the rest moves to the next month"),
     # Never given a value: placeholders so the page says what is missing.
     ("P-MARTYRS-FUND", None, "ratio", "blocked", "open — no rate given",
      "Martyrs' fund deduction/contribution: not calculated"),

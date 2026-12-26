@@ -33,12 +33,14 @@ HM = "manager_of:subject"   # the hiring / direct manager of the employee concer
 
 PROCESSES = {
     # 1.1 Employment requisition — requester = the hiring manager
-    "p11_requisition": {"version": 1, "title": "Employment requisition", "start": "check", "steps": [
+    # v2: the budget check is the HR manager's own work after their decision, not a second decision by
+    # the same person; the requester hears when the request is approved
+    "p11_requisition": {"version": 2, "title": "Employment requisition", "start": "check", "notify_done": True, "steps": [
         S("check", "role:hr_recruiter", "justify", sla_hours=24, sets=["match"]),
         S("justify", "requester", "recruiter_review", condition="not_match"),
         S("recruiter_review", "role:hr_recruiter", "hr_manager", condition="not_match"),
         S("hr_manager", "role:hr_manager", "budget", "decision", "notify_end", condition="not_match"),
-        S("budget", "role:hr_manager", "factory_manager", "decision", "notify_end", condition="not_match"),
+        S("budget", "role:hr_manager", "factory_manager", on_reject="notify_end", condition="not_match"),
         S("factory_manager", "role:factory_manager", "ceo", "decision", "notify_end",
           condition="not_match", requires_signature=True),
         S("ceo", "role:ceo", "end", "decision", "notify_end", condition="not_match",
@@ -55,10 +57,10 @@ PROCESSES = {
         S("schedule_interview", "requester", "end"),
     ]},
     # 1.3 Interviews & selection — fixed order; any 'no' -> apology + candidate DB
-    "p13_selection": {"version": 1, "title": "Interviews & selection", "start": "application_form", "steps": [
-        S("application_form", "role:hr_recruiter", "initial_interview"),
+    "p13_selection": {"version": 2, "title": "Interviews & selection", "start": "application_form", "steps": [
+        S("application_form", "role:hr_recruiter", "initial_interview", on_reject="goto:apology"),
         S("initial_interview", "role:hr_recruiter", "personality_test", on_reject="goto:apology"),
-        S("personality_test", "role:hr_od", "technical_interview"),
+        S("personality_test", "role:hr_od", "technical_interview", on_reject="goto:apology"),
         S("technical_interview", "requester", "final_interview", on_reject="goto:apology"),
         S("final_interview", "role:hr_manager", "job_offer", "decision", "goto:apology"),
         S("job_offer", "role:hr_recruiter", "offer_answer"),
@@ -86,7 +88,8 @@ PROCESSES = {
         # and reject = the 360 supports the failing result -> the employee's appeal (never a dismissal
         # without an appeal); the plan page labels the buttons that way (lane D).
         S("eval_360", "role:hr_od", "inform_employee", "decision", "goto:appeal"),
-        S("appeal", "subject_employee", "appeal_decision"),
+        # a worker without an account: Personnel records the appeal (its form is theirs), not the HR manager
+        S("appeal", "subject_employee", "appeal_decision", fallback_role="hr_personnel"),
         S("appeal_decision", HM, "inform_employee", "decision", "goto:dismissal"),
         S("inform_employee", HM, "end", end_status="confirmed"),
         S("dismissal", "role:hr_personnel", "end", end_status="dismissed"),
@@ -155,7 +158,9 @@ PROCESSES = {
     # 2.5 End of service — subject = the exit case (context employee_id). v2 (lane A):
     # the deck's "notify departments" is a parallel sign-off, one task per area
     # (app/hrm/exit: each task clears its checklist item, or marks it not applicable).
-    "p25_exit": {"version": 2, "title": "End of service", "start": "confirm_lwd", "steps": [
+    # v3: Payroll can send a total something has moved since back to Finance (exit/schema.py gives it to
+    # the exits already open).
+    "p25_exit": {"version": 3, "title": "End of service", "start": "confirm_lwd", "steps": [
         S("confirm_lwd", HM, "clearance"),
         S("clearance", "role:hr_personnel", "clr_it", sets=["notice_served"]),
         S("clr_it", "role:it_onboarding", "notice_deduction", parallel_group="clearance_depts",
@@ -172,7 +177,7 @@ PROCESSES = {
         S("settlement", "role:finance_payroll", "assets_access"),
         S("assets_access", "role:hr_personnel", "hr_manager"),
         S("hr_manager", "role:hr_manager", "final_payment", "decision", "goto:settlement"),
-        S("final_payment", "role:payroll_maker", "end", end_status="exit_completed"),
+        S("final_payment", "role:payroll_maker", "end", on_reject="goto:settlement", end_status="exit_completed"),
     ]},
 }
 

@@ -104,7 +104,7 @@ def run():
             c.execute("SELECT COUNT(*) AS n FROM hrm_leave_rules").fetchone()["n"],
             c.execute("SELECT COUNT(*) AS n FROM hrm_holidays").fetchone()["n"]))
         check("the six Egyptian types are seeded", {r["code"] for r in c.execute("SELECT code FROM hrm_leave_types")}
-              >= {"annual", "casual", "sick", "unpaid", "maternity", "hajj"})
+              >= {"annual", "casual", "sick", "unpaid", "maternity", "hajj", "work_injury"})
         check("every seeded type, rule, holiday and the calendar is BLOCKED",
               all(r["status"] == "blocked" for t in ("hrm_leave_types", "hrm_leave_rules", "hrm_holidays", "hrm_calendars")
                   for r in c.execute(f"SELECT status FROM {t}").fetchall()))
@@ -155,7 +155,11 @@ def run():
         r = ev([at(8)])
         check("one punch = missing punch", "missing_punch" in r["exceptions"], r)
         r = ev([at(8), at(19)])
-        check("2h after the shift = ordinary OT 120", r["ot"] == {"ordinary": 120}, r)
+        check("2h after a 17:00 end = night rate (BR-010: 17:00-07:00)", r["ot"] == {"night": 120}, r)
+        r = ev([at(7), at(19)], s={**sh, "start_time": "07:00", "end_time": "15:00"})
+        check("a stretch over 17:00 is split at 17:00", r["ot"] == {"ordinary": 120, "night": 120}, r)
+        check("the split crosses midnight and 07:00", E.split_ot(at(22), at(9, 0, d + timedelta(days=1)))
+              == {"ordinary": 120, "night": 540})
         r = ev([at(8), at(17, 5)])
         check("badging out 5 min late (inside the grace) is not overtime", r["ot"] == {}, r)
         r = ev([at(8), at(19)], stt={**st0, "time.ot_min_minutes": "150"})
@@ -590,7 +594,7 @@ def run():
         E.build_day(c, day)
         c.commit()
         ot = c.execute("SELECT * FROM hrm_overtime WHERE employee_id=? AND work_date=?", (emp["TT-2"], day.isoformat())).fetchone()
-        check("OT is computed per category from punches", ot is not None and ot["category"] == "ordinary"
+        check("OT is computed per category from punches", ot is not None and ot["category"] == "night"
               and ot["minutes"] == 120 and ot["status"] == "pending", dict(ot) if ot else None)
         c.close()
         check("overtime page shows it", "TT-2" in hr.get(f"/hr/time/overtime?period={E.period_of(day)}").get_data(as_text=True))
@@ -602,21 +606,33 @@ def run():
         c = get_db()
         check("T&A approves OT", c.execute("SELECT status FROM hrm_overtime WHERE id=?", (ot["id"],)).fetchone()["status"] == "approved")
         c.close()
-        post(ta, "/hr/time/settings", {"back": "overtime", "time.ot_rate.ordinary": "abc"})
+        post(ta, "/hr/time/settings", {"back": "overtime", "time.ot_min_minutes": "abc"})
         c = get_db()
-        check("a non-number rate is refused", E.settings(c)["time.ot_rate.ordinary"] == "")
+        check("a non-number rule is refused", E.settings(c)["time.ot_min_minutes"] == "0")
         c.close()
-        post(ta, "/hr/time/settings", {"back": "overtime", "time.ot_rate.ordinary": "1.35"})
+        post(ta, "/hr/time/settings", {"back": "overtime", "time.ot_min_minutes": "0", "time.ot_rate.ordinary": "1.35"})
+        c = get_db()
+        check("an overtime rate can no longer be typed here (payroll's P-OT-* rules price it)",
+              E.settings(c)["time.ot_rate.ordinary"] == "")
+        c.close()
         check("T&A cannot confirm the rates", post(ta, "/hr/time/settings", {"confirm": "1"}).status_code == 403)
         post(hr, "/hr/time/settings", {"confirm": "1"})
         c = get_db()
         check("the HR manager confirms the rates", E.settings(c)["time.settings_status"] == "confirmed")
         c.close()
 
+        c = get_db()          # the day's computed OT is decided: a rebuild under another category adds nothing
+        c.execute("UPDATE hrm_overtime SET category='ordinary' WHERE id=?", (ot["id"],))
+        E.build_day(c, day)
+        check("decided overtime is never doubled by a rebuild", c.execute(
+            "SELECT COUNT(*) AS n FROM hrm_overtime WHERE employee_id=? AND work_date=?",
+            (emp["TT-2"], day.isoformat())).fetchone()["n"] == 1)
+        c.rollback()
+        c.close()
         h = E.ot_headroom(get_db(), emp["TT-2"], day, 30)
         check("OT headroom: used minutes per window, unset caps reported as unset",
               h["windows"]["daily"]["used"] == 120 and h["windows"]["daily"]["status"] == "unset"
-              and h["category"] == "ordinary" and h["scheduled"] == 480, h)
+              and h["category"] == "night" and h["scheduled"] == 480, h)
         rr = hr.get(f"/hr/time/overtime?period={E.period_of(day)}&h_emp={emp['TT-2']}&h_date={day}&h_min=30")
         check("OT headroom shows on the overtime page", rr.status_code == 200 and b"hrm.time.ot.h_daily" in rr.data)
 
@@ -872,6 +888,29 @@ def review_fixes(app, get_db, k, wf, C, DV, E, L, R, emp, uid, U, client, post, 
     check("... but one after it", exc(h, J(24), "absence") is not None)
     check("the day plan is 'off' before joining",
           E.day_plan(c, J(10), [{"id": h, "hire_date": "2025-06-22", "shift_id": sid}])[h][0] == "off")
+
+    # a booked trip or a full-day class is a worked day, not an absence (finding 104)
+    m_, n_ = new_emp("TT-TRIP", "2020-01-05"), new_emp("TT-TRIP2", "2020-01-05")
+    for who, st_, d1, d2 in ((m_, "booked", 10, 11), (n_, "in_approval", 10, 11)):
+        c.execute("INSERT INTO hrm_trv_requests (ref, employee_id, purpose, destination, depart_date, return_date, status) "
+                  "VALUES ('T-DEMO',?,'Demo','Demo City',?,?,?)", (who, J(d1).isoformat(), J(d2).isoformat(), st_))
+    c.execute("INSERT INTO hrm_courses (code, title_en) VALUES ('DEMO-104','Demo class')")
+    crs = c.execute("SELECT id FROM hrm_courses WHERE code='DEMO-104'").fetchone()["id"]
+    for dd, h1, h2, st_ in ((15, 8, 17, "attended"), (17, 8, 17, "absent"), (24, 9, 10, "attended")):
+        cs = c.execute("INSERT INTO hrm_course_sessions (ref, course_id, starts_at, ends_at) VALUES (?,?,?,?)",
+                       (f"S-{dd}", crs, E.local_to_utc(datetime(2025, 6, dd, h1)), E.local_to_utc(datetime(2025, 6, dd, h2)))).lastrowid
+        c.execute("INSERT INTO hrm_course_invites (session_id, employee_id, status) VALUES (?,?,?)", (cs, m_, st_))
+    c.commit()
+    build(J(10), J(11), J(15), J(17), J(24))
+    check("booked trip days: status mission, no absence", all(att(m_, J(d))["status"] == "mission"
+          and exc(m_, J(d), "absence") is None for d in (10, 11)), [dict(att(m_, J(d))) for d in (10, 11)])
+    check("a trip not booked yet excuses nothing", exc(n_, J(10), "absence") is not None)
+    check("an attended full-day class: no absence", att(m_, J(15))["status"] == "mission" and exc(m_, J(15), "absence") is None)
+    check("a class that was missed, or shorter than the shift, excuses nothing",
+          exc(m_, J(17), "absence") is not None and exc(m_, J(24), "absence") is not None)
+    tm = E.month_totals(c, "2025-06")[m_]
+    check("the three days are paid as worked, the other two stay absences", float(tm["worked_days"]) == 3
+          and float(tm["absent_days"]) == 2, tm)
 
     # exit mid-month
     k.add_event(c, x, "exited", "2025-06-15", "exit:test", "test")

@@ -9,7 +9,9 @@
   <div class="eyebrow" data-i18n="hrm.cmpl.eth.eyebrow">Speak up</div>
   <h1 data-i18n="hrm.cmpl.nav.inbox">Ethics inbox</h1>
   <div class="sub" data-i18n="hrm.cmpl.inbox.sub">Anonymous reports. Nothing here identifies the reporter; reply through the report so they can read it with their key.</div>
-</div></div>
+</div>
+  {% if can_manage %}<div class="flex gap wrap"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_cmpl.ethics_paper') }}" data-i18n="hrm.cmpl.eth.paper">Enter a paper report</a></div>{% endif %}
+</div>
 <form method="get" class="panel grid cols-4" style="padding:14px;align-items:end">
   <div><label for="status" data-i18n="hrm.core.c.status">Status</label><select id="status" name="status"><option value="" data-i18n="hrm.core.c.all">All</option>
     {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if f.status == s }} data-i18n="hrm.cmpl.es.{{ s }}">{{ s }}</option>{% endfor %}</select></div>

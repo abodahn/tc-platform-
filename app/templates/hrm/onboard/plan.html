@@ -31,10 +31,16 @@
       <dt data-i18n="hrm.onb.f.buddy">Buddy</dt><dd>{{ p.buddy_name or p.buddy_username or '—' }}</dd>
       <dt data-i18n="hrm.onb.f.template">Template</dt><dd>{{ p.template_name or '—' }}</dd>
       <dt data-i18n="hrm.onb.f.probation_case">Probation evaluation</dt>
-      <dd>{% if p.probation_case_id %}{% if can('prob_view') %}<a href="{{ url_for('probation.case_detail', case_id=p.probation_case_id) }}">#{{ p.probation_case_id }}</a>{% else %}#{{ p.probation_case_id }}{% endif %}
+      <dd>{% if p.probation_case_id %}{% if can_open_case %}<a href="{{ url_for('probation.case_detail', case_id=p.probation_case_id) }}">{{ p.case_no or '#' ~ p.probation_case_id }}</a>{% else %}{{ p.case_no or '#' ~ p.probation_case_id }}{% endif %}
+        {% if conf %}{% if p.case_status %} · <span data-i18n="prob.status.{{ p.case_status }}">{{ p.case_status|replace('_', ' ') }}</span>{% if p.case_outcome %} · <span data-i18n="prob.outcome.{{ p.case_outcome }}">{{ p.case_outcome|replace('_', ' ') }}</span>{% endif %}
+        {% elif live %} · <span class="hrm-bad" data-i18n="hrm.onb.f.case_cancelled">Cancelled: HR opens a new case in the probation module</span>{% endif %}{% endif %}
         {% else %}<span class="muted" data-i18n="hrm.onb.f.probation_pending">Sent by recruitment in the last week before day 90</span>{% endif %}</dd>
+      {% if p.exit_id and can('hrm_exit_view') %}<dt data-i18n="hrm.onb.f.exit">Exit</dt>
+      <dd><a href="{{ url_for('hrm_exit.exit_detail', xid=p.exit_id) }}" data-i18n="hrm.onb.f.exit_open">Open the exit file</a></dd>{% endif %}
     </dl>
-    {% if mgr and live %}
+    {% if live and p.offer_id and p.emp_status == 'draft' and can('hrm_recruit_manage') %}
+    <p class="muted" style="font-size:13px"><span data-i18n="hrm.onb.plan.no_show_hint">Did the person not start?</span> <a href="{{ url_for('hrm_recruit.offer', oid=p.offer_id) }}" data-i18n="hrm.rec.off.no_show">Did not join</a></p>{% endif %}
+    {% if may_cancel and live %}
     <form method="post" action="{{ url_for('hrm_onboard.plan_post', pid=p.id, what='cancel') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
       <input name="reason" maxlength="500" required aria-label="Reason" data-i18n-ph="hrm.onb.f.reason" placeholder="Reason">
       <button class="btn btn-ghost btn-sm" data-i18n="hrm.onb.plan.cancel">Cancel plan</button></form>{% endif %}
@@ -55,11 +61,13 @@
 {% call(t) m.wf(wtasks, history if conf else [], my_ids, url_for('hrm_onboard.plan_post', pid=p.id, what='act'), 'onb',
                 {'eval_360': ('hrm.onb.wf.r360_retain', 'hrm.onb.wf.r360_fail')}) %}
   {% if t.step_key == 'probation_form' %}<div class="hrm-note" data-i18n="hrm.onb.wf.probation_note">Mark done to open the probation evaluation form in the probation module.</div>
-  {% elif t.step_key == 'hm_decision' %}<div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.hm_note">Approve when the probation result matches expectations. Reject starts the 360 review.</div>
-  <div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.hm_case_note">Available once HR has decided the probation evaluation; your decision must agree with its outcome.</div>
+  {% elif t.step_key == 'hm_decision' %}<div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.case_{{ case_says or 'wait' }}">{% if case_says == 'confirm' %}The probation case confirmed the employee. Approve to inform them.{% elif case_says %}The probation case did not confirm the employee. Continue with the 360 review.{% else %}Waiting for HR's decision on the probation case. An extension moves day 90 and the case is evaluated again.{% endif %}</div>
   {% elif t.step_key == 'eval_360' %}<div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.r360_note">Record at least one 360 rating below first. 'Retain' confirms the employee; 'Supports the failing result' lets the employee appeal before any dismissal. (The deck's 'Match' wording here awaits HR's confirmation.)</div>
   {% elif t.step_key == 'appeal_decision' %}<div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.appeal_note">Approve upholds the appeal (the employee is confirmed); reject leads to the written termination.</div>
   {% elif t.step_key == 'dismissal' %}<div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.dismissal_note">Write the termination letter below before marking this done.</div>
+  <div class="field"><label for="lwd{{ t.id }}" data-i18n="hrm.onb.f.lwd">Last working day</label>
+    <input id="lwd{{ t.id }}" type="date" name="lwd" min="{{ p.letter_date or today }}" required>
+    <div class="muted" style="font-size:12.5px" data-i18n="hrm.onb.wf.dismissal_exit">Marking this done opens the exit (clearance, final settlement, insurance). The date is confirmed again there.</div></div>
   {% endif %}
 {% endcall %}
 
@@ -118,6 +126,8 @@
         <div class="field"><label for="tp" class="sr-only" data-i18n="hrm.onb.f.training">Tailored training</label><textarea id="tp" name="training_plan" maxlength="4000">{{ p.training_plan or '' }}</textarea></div>
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.save">Save</button></form>
       {% else %}<div style="white-space:pre-line">{{ (p.training_plan or '—')|ut }}</div>{% endif %}
+      {% if p.employee_id and can('hrm_learn_view') %}<p class="hrm-acts hrm-sec"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.employee_record', employee_id=p.employee_id) }}" data-i18n="hrm.learn.rec.eyebrow">Learning record</a>
+        {% if can('hrm_learn_manage') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.courses') }}" data-i18n="hrm.learn.rec.assign">Assign a course</a>{% endif %}</p>{% endif %}
       <h4 class="hrm-sec" data-i18n="hrm.onb.tab.induction">Induction</h4>
       {% for i in inductions %}<div>{{ i.delivered_on }} · {{ i.trainer }} · <span data-i18n="hrm.onb.ack.{{ i.acknowledgement }}">{{ i.acknowledgement|replace('_', ' ') }}</span>{% if i.valid_to %} · <span data-i18n="hrm.onb.ind.valid_to">Valid to</span> {{ i.valid_to }}{% endif %}</div>
       {% else %}<div class="muted" data-i18n="hrm.onb.ind.none">No induction recorded yet.</div>{% endfor %}
@@ -135,7 +145,7 @@
   {# ---- lane J: IT equipment hand-off (a task for IT on /my-work; no ticket is opened automatically) ---- #}
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.it.title">IT equipment</h3></div>
     <div class="panel-pad">
-      {% for h in it_rows %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)">{{ m.st(h.status, 'onb.it') }} {{ h.items|ut }}
+      {% for h in it_rows %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)">{{ m.st(h.status, 'onb.it') }} {{ h['items']|ut }}
         <div class="muted" style="font-size:12.5px"><span data-i18n="hrm.onb.it.needed_by">Needed by</span> {{ h.needed_by or '—' }} · {{ h.created_by }}{% if h.done_at %} · {{ h.done_at|lt }}{% endif %}</div></div>
       {% else %}<div class="muted" data-i18n="hrm.onb.it.none">Nothing asked of IT yet.</div>{% endfor %}
       {% if can('hrm_onboard_manage') and p.status == 'active' %}

@@ -106,7 +106,7 @@
   {% for d in f.docs %}
   <form method="post" action="{{ url_for('hrm_core.employee_doc_expiry', emp_id=f.emp.id, doc_id=d.id) }}" class="hrj-row">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
-    <b data-i18n="hrm.core.doc.t_{{ d.doc_type }}">{{ d.doc_type|replace('_', ' ')|capitalize }}</b>
+    <b>{{ d.label }}</b>
     <span class="hrj-inline" style="width:auto;flex:1 1 220px">
       <input type="date" name="expiry_date" value="{{ jx.doc_expiry.get(d.id) or '' }}" aria-label="Expiry date">
       <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.save">Save</button></span>

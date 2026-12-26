@@ -252,6 +252,9 @@ def run():
         c.commit()
         i8b = wf.start("p24_job_change", "employee", emp["HT-3"], U("ht.mgr"), promo)["id"]
         act(i8b, "eligibility", "ht.pers")
+        check("a delegate without approve rights gets nothing", wf.pending_for(U("ht.deleg")) == [])
+        c.execute("UPDATE users SET extra_perms='[\"hrm_changes_approve\"]' WHERE username='ht.deleg'")
+        c.commit()
         mine = [t["instance_id"] for t in wf.pending_for(U("ht.deleg"))]
         check("pending_for includes tasks delegated to me", i8b in mine, mine)
         check("... but not the delegator's own request", i8 not in mine, mine)
@@ -450,8 +453,9 @@ def run():
             proc_ar = [v for k, v in _j.load(open(ROOT / "app/static/i18n/ar.json", encoding="utf-8")).items()
                        if k.startswith("hrm.proc.")]
         check("HR bell row in Arabic: title and the process name translated",
-              ar["title"] == "تم رفض طلب الموارد البشرية" and any(ar["message"] == "تم رفض " + p for p in proc_ar)
-              and not re.search(r"[A-Za-z]{3,}", ar["title"] + ar["message"]), ar)
+              ar["title"] == "تم رفض طلب الموارد البشرية" and any(ar["message"] == f"تم رفض {p} HT-1: not justified" for p in proc_ar), ar)
+        check("the rejection bell carries the number, the typed reason and a link to the record (j1-12)",
+              en["message"].endswith("HT-1 was rejected: not justified") and en["link"], en)
         check("HR bell row in Turkish", tr["title"] == "İK talebi reddedildi" and "reddedildi" in tr["message"], tr)
         check("HR bell row in English is shown as stored", en["title"] == "HR request rejected")
         import ast as _ast

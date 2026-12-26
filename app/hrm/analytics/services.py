@@ -21,6 +21,7 @@ from functools import lru_cache
 from decimal import Decimal
 
 from app.db import get_db
+from app.hrm import contracts as C
 from app.hrm.core import services as S
 from app.security import user_has_permission
 
@@ -117,7 +118,7 @@ class Ctx:
             sql, args = sql + " AND e.dept_id=?", args + [self.dept]
         self.emps = [dict(r) for r in conn.execute(
             "SELECT e.id, e.employee_code, e.employee_name, e.name_ar, e.dept_id, e.job_id, e.department, e.gender, "
-            "e.birth_date, e.hire_date, e.joining_date, e.exit_date, e.employment_status, e.active, "
+            "e.birth_date, e.hire_date, e.joining_date, e.exit_date, e.employment_status, e.active, e.disabled, "
             "e.manager_employee_id, d.name_en AS d_en, d.name_ar AS d_ar, d.name_tr AS d_tr "
             "FROM prob_employees e LEFT JOIN hrm_departments d ON d.id=e.dept_id "
             f"WHERE COALESCE(e.is_deleted,0)=0 AND {sql}", args).fetchall()]
@@ -194,6 +195,21 @@ def _empty(columns, note=None, missing=False):
 
 
 # ---- the standard reports ------------------------------------------------------------------------
+def _disability_kpis(ctx, on, total):
+    """The company count for the legal quota: only for sensitive-data holders, never per department (a small
+    department would give the person away). The target shows once Legal's figure is in the settings."""
+    if ctx.dept or not user_has_permission(ctx.user, "hrm_sensitive_view"):
+        return []
+    n = sum(1 for e in ctx.emps if e.get("disabled") and active_on(e, on))
+    q = ctx.conn.execute("SELECT value FROM hrm_settings WHERE key='disability_quota_pct'").fetchone()
+    out = [("hrm.an.k.disabled", "With a registered disability", n, "int")]
+    if q and q["value"] and total:
+        from decimal import Decimal, ROUND_CEILING
+        need = (Decimal(q["value"]) * total / 100).to_integral_value(ROUND_CEILING)
+        out.append(("hrm.an.k.disabled_need", "Needed for the legal quota", int(need), "int"))
+    return out
+
+
 def r_headcount(ctx):
     d = ctx.f_to
     rows = {}
@@ -217,7 +233,7 @@ def r_headcount(ctx):
             "rows": out,
             "kpis": [("hrm.an.k.headcount", "Headcount", tot, "int"),
                      ("hrm.an.k.joined", "Joined", sum(r["joined"] for r in out), "int"),
-                     ("hrm.an.k.left", "Left", sum(r["left"] for r in out), "int")],
+                     ("hrm.an.k.left", "Left", sum(r["left"] for r in out), "int")] + _disability_kpis(ctx, d, tot),
             "chart": {"labels": [r["dept"] for r in out[:30]], "vals": [r["headcount"] for r in out[:30]],
                       "label": ("hrm.an.c.headcount", "Headcount")}, "note": None, "missing": False}
 
@@ -381,10 +397,28 @@ def r_overtime(ctx):
             "missing": False}
 
 
+def _leave_day_rates(ctx):
+    """{employee_id: one leave day in money on the 'to' date} by the exit settlement's rule (salary / divisor), one
+    query for everybody; None while Finance and Legal have not confirmed that rule."""
+    from app.hrm.payroll_engine.settlement import rules
+    r = rules(ctx.f_to)
+    if not r["in_force"] or r["divisor"] is None or r["rate_base"] is None:
+        return None
+    pay = {}
+    for x in ctx.conn.execute("SELECT employee_id, component, amount FROM hrm_salaries WHERE valid_from<=? AND "
+                              "(valid_to IS NULL OR valid_to>=?) ORDER BY valid_from, id", (ctx.f_to, ctx.f_to)).fetchall():
+        if (x["component"] == "basic") if r["rate_base"] == "basic" else (x["component"] != "insurance_wage"):
+            pay.setdefault(x["employee_id"], {})[x["component"]] = Decimal(x["amount"])
+    return {e: sum(c.values(), D0) / r["divisor"] for e, c in pay.items()}
+
+
 def r_leave_balances(ctx):
     cols = [_col("code", "code", "Code"), _col("name", "name", "Name"), _col("dept", "dept", "Department"),
             _col("type", "leave_type", "Leave type"), _col("accrued", "accrued", "Accrued", "dec"),
             _col("taken", "taken", "Taken", "dec"), _col("balance", "balance", "Balance", "dec")]
+    rates = _leave_day_rates(ctx) if ctx.amounts else None
+    if rates is not None:
+        cols.append(_col("value", "leave_value", "Annual leave value", "money"))
     if "hrm_leave_ledger" not in ctx.tables:
         return _empty(cols, ("hrm.an.note.no_time", "Attendance totals are not available yet."), True)
     names = {}
@@ -409,11 +443,25 @@ def r_leave_balances(ctx):
         e = ctx.by_id[eid]
         rows.append({"code": e["employee_code"], "name": e["name"], "dept": e["dept_label"], "type": names.get(lt, lt),
                      "accrued": a[1] + a[0], "taken": a[0], "balance": a[1]})
-    return {"columns": cols, "rows": rows,
-            "kpis": [("hrm.an.k.employees", "Employees", len({r["code"] for r in rows}), "int"),
-                     ("hrm.an.k.balance", "Days outstanding", sum((r["balance"] for r in rows), D0), "dec")],
-            "chart": None, "note": ("hrm.an.note.leave", "Balances as at the 'to' date, from the leave ledger."),
-            "missing": False}
+        if rates is not None and lt.lower() == "annual" and a[1] > 0:      # only annual leave is paid out
+            rows[-1]["value"] = C.money(a[1] * rates[eid]) if eid in rates else None
+        elif rates is not None:
+            rows[-1]["value"] = None
+    kpis = [("hrm.an.k.employees", "Employees", len({r["code"] for r in rows}), "int"),
+            ("hrm.an.k.balance", "Days outstanding", sum((r["balance"] for r in rows), D0), "dec")]
+    note = ("hrm.an.note.leave", "Balances as at the 'to' date, from the leave ledger.")
+    if rates is not None:
+        kpis.append(("hrm.an.k.leave_value", "Annual leave value", sum((r["value"] for r in rows if r["value"]), money(0)),
+                     "money"))
+        no_pay = sum(1 for (eid, lt), a in acc.items() if lt.lower() == "annual" and a[1] > 0 and eid not in rates)
+        if no_pay:
+            kpis.append(("hrm.an.k.no_salary", "No salary on record, not valued", no_pay, "int"))
+        note = ("hrm.an.note.leave_value", "Balances as at the 'to' date, from the leave ledger. The value is the whole "
+                "annual balance at the exit settlement's daily rate; days of this year not yet earned are included.")
+    elif ctx.amounts:
+        note = ("hrm.an.note.leave_unvalued", "Balances as at the 'to' date, from the leave ledger. The value in money "
+                "appears once the daily rate rule for exits is confirmed.")
+    return {"columns": cols, "rows": rows, "kpis": kpis, "chart": None, "note": note, "missing": False}
 
 
 def r_payroll(ctx):

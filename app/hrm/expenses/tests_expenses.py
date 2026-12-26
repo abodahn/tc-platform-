@@ -184,6 +184,8 @@ def run():
         check("settle: a bad period refused", X.send_to_payroll(U("ex.fin2"), cid, "2026/11")[1] == "hrm.exp.err.period")
         check("settle: a locked payroll period refused", X.send_to_payroll(U("ex.fin2"), cid, "2020-01")[1]
               == "hrm.exp.err.pay_period_locked")
+        check("settle: a payroll month nobody opened yet says so", X.send_to_payroll(U("ex.fin2"), cid, "2019-12")[1]
+              == "hrm.exp.err.pay_no_period" and claim(cid)["status"] == "approved")
         aid, err = X.send_to_payroll(U("ex.fin2"), cid, period)
         check("settle: handed to payroll", err is None and claim(cid)["status"] == "to_payroll", err)
         a = dict(c.execute("SELECT * FROM hrm_pay_adjustments WHERE id=?", (aid,)).fetchone())
@@ -199,10 +201,22 @@ def run():
         check("sync: a payroll rejection puts the claim back to approved with the reason",
               claim(cid)["status"] == "approved" and "Pay it in cash" in (claim(cid)["pay_note"] or ""))
         aid, _ = X.send_to_payroll(U("ex.fin2"), cid, period)
-        c.execute("UPDATE hrm_pay_adjustments SET status='applied' WHERE id=?", (aid,))
+        rid = c.execute("INSERT INTO hrm_pay_runs (period, version, status) VALUES (?,1,'locked')", (period,)).lastrowid
+        eid = claim(cid)["employee_id"]
+        c.execute("INSERT INTO hrm_pay_run_emps (run_id, employee_id, employee_code, net, pay_channel) VALUES (?,?,'X','1.00','')",
+                  (rid, eid))
+        c.execute("UPDATE hrm_pay_adjustments SET status='applied', run_id=? WHERE id=?", (rid, aid))
         c.commit()
         X.queue(U("ex.fin2"), {})
-        check("sync: applied at lock -> claim paid through payroll", claim(cid)["status"] == "paid"
+        check("sync: locked but no money sent yet -> not 'paid'", claim(cid)["status"] == "to_payroll")
+        c.execute("UPDATE hrm_pay_runs SET status='disbursed' WHERE id=?", (rid,))
+        c.commit()
+        X.queue(U("ex.fin2"), {})
+        check("sync: the run is paid but this person is held -> still not 'paid'", claim(cid)["status"] == "to_payroll")
+        c.execute("UPDATE hrm_pay_run_emps SET paid_at='2026-01-01 00:00:00' WHERE run_id=?", (rid,))
+        c.commit()
+        X.queue(U("ex.fin2"), {})
+        check("sync: the money is sent -> claim paid through payroll", claim(cid)["status"] == "paid"
               and claim(cid)["pay_method"] == "payroll")
         check("settle: a paid claim cannot be paid again", X.mark_paid(U("ex.fin2"), cid, "")[1] == "hrm.exp.err.state")
 
@@ -232,8 +246,6 @@ def run():
               and claim(cid3)["pay_method"] == "direct" and claim(cid3)["status"] == "paid")
 
         # ---- two levels = two people; Finance outside its scope; settle once; period locked -------------
-        c.execute("UPDATE users SET scope_department='Finance' WHERE username='ex.fin3'")
-        c.commit()
         cid4, _ = X.create(U("ex.e4"), {"title": "Courier"})
         check("line: a malformed category id is a validation error, not a 500",
               X.add_line(U("ex.e4"), cid4, {"category_id": "abc", "amount": "5", "incurred_date": today()})[1]
@@ -245,16 +257,25 @@ def run():
         t = task_for("ex.fin", cid4)
         check("chain: the finance officer is EX-4's direct manager", t and t["step_key"] == "manager", t)
         X.act(U("ex.fin"), cid4, t["id"], "approve", "")
-        t = task_for("ex.fin", cid4)
-        check("SoD: the manager who approved cannot also approve as Finance", t and t["step_key"] == "finance"
-              and X.act(U("ex.fin"), cid4, t["id"], "approve", "") == "hrm.exp.err.same_approver", t)
-        check("scope: a Finance approver outside their department opens the claim and its receipt",
-              (X.detail(U("ex.fin3"), cid4) or {}).get("level") == "approver"
+        t = task_for("ex.fin3", cid4)
+        check("SoD: the manager who approved cannot also approve as Finance (two decisions, two people)",
+              t and t["step_key"] == "finance" and task_for("ex.fin", cid4) is None
+              and X.act(U("ex.fin"), cid4, t["id"], "approve", "") is not None, t)
+        c.execute("UPDATE users SET scope_department='Finance' WHERE username='ex.fin3'")
+        c.commit()
+        check("scope: a Finance account limited to another department neither sees nor approves the claim",
+              task_for("ex.fin3", cid4) is None and X.detail(U("ex.fin3"), cid4) is None
+              and X.act(U("ex.fin3"), cid4, t["id"], "approve", "") is not None
+              and wf.act(t["id"], U("ex.fin3"), "approve")["error"] == "not_assignee" and claim(cid4)["status"] == "submitted",
+              claim(cid4)["status"])
+        c.execute("UPDATE users SET scope_department=NULL WHERE username='ex.fin3'")
+        c.commit()
+        check("scope: the approver of the whole company opens the claim and its receipt",
+              X.detail(U("ex.fin3"), cid4) is not None
               and cl["ex.fin3"].get(f"/hr/expenses/{cid4}").status_code == 200
               and cl["ex.fin3"].get(f"/hr/expenses/{cid4}/receipts/{rid4}").status_code == 200)
         check("scope: and approves it", X.act(U("ex.fin3"), cid4, t["id"], "approve", "") is None
               and claim(cid4)["status"] == "approved")
-        check("scope: once decided, the out-of-scope approver no longer sees it", X.detail(U("ex.fin3"), cid4) is None)
         aid4, err = X.send_to_payroll(U("ex.fin2"), cid4, period)
         check("settle: a second hand-off or direct payment is refused (one adjustment only)", err is None
               and X.send_to_payroll(U("ex.fin2"), cid4, period)[1] == "hrm.exp.err.state"

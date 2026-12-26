@@ -98,6 +98,9 @@ NAV_KEYS = NAV_KEYS | {"hrm_trv", "hrm_adm_tasks"}
 NAV_KEYS = NAV_KEYS | {"hrm_inbox", "hrd_people", "hrd_time", "hrd_payroll", "hrd_hiring", "hrd_growth",
                        "hrd_relations", "hrd_setup"}
 # ---- end HR desks ----
+# ---- probation: a direct manager evaluates their own people's cases (each page checks the reporting line) ----
+_OK_BLUEPRINTS = _OK_BLUEPRINTS | {"probation"}
+# ---- end probation ----
 _OK_ENDPOINTS = frozenset({
     "static", "api.health", "main.service_worker", "main.my_work", "main.search",
     "main.notifications_feed", "main.mark_notifications_read", "main.prefs",

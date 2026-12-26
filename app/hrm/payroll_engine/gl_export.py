@@ -109,8 +109,10 @@ COA_VERSIONS: list[ChartOfAccounts] = [
             "PROD_INCENTIVE": "5130", "PIECE_INCENTIVE": "5130", "ADD_INCENTIVE": "5130",
             "MIN_WAGE_ADJ": "5140",
             "BREASTFEED": "5150",
+            "NET_SHORTFALL": "1300",     # advanced for the employee: a receivable, not an expense
             # ---- deductions -> credits ----
             "INCOME_TAX": "2110",
+            "TAX_YEAR": "2110",          # year-end settlement: both ways on the tax payable
             "EMP_SI": "2120",
             "LOAN": "1300",              # loan receivable (asset) — credit reduces it
             "PREMIUM_CARD": "2130",
@@ -163,6 +165,13 @@ class JournalLine:
                 "debit": str(self.debit), "credit": str(self.credit),
                 "cost_center": self.cost_center, "employee_id": self.employee_id,
                 "component": self.component, "memo": self.memo}
+
+
+def account_for(comp_map: dict, coa: ChartOfAccounts, code: str, category: str) -> str:
+    """The account of one component; ADJ_OWED<id> gives back what NET_SHORTFALL advanced."""
+    if code.startswith("ADJ_OWED"):
+        code = "NET_SHORTFALL"
+    return comp_map.get(code, coa.category_default.get(category, coa.category_default[DEDUCTION]))
 
 
 def _acct_name(code: str) -> str:
@@ -243,11 +252,11 @@ def journal_entries(run: dict[str, PayrollRun], mapping: dict | None = None,
 
             amt = money(c.amount)
             if c.category in (EARNING, ADJUSTMENT):
-                acct = comp_map.get(c.code, coa.category_default[EARNING])
+                acct = account_for(comp_map, coa, c.code, EARNING)
                 lines.append(JournalLine(acct, _acct_name(acct), amt, D(0),
                                          center, eid, c.code, c.label_en))
             elif c.category == DEDUCTION:
-                acct = comp_map.get(c.code, coa.category_default[DEDUCTION])
+                acct = account_for(comp_map, coa, c.code, DEDUCTION)
                 lines.append(JournalLine(acct, _acct_name(acct), D(0), amt,
                                          center, eid, c.code, c.label_en))
 

@@ -298,7 +298,24 @@ def run():
         L.mark(sid, {f"att_{inv[emp['LN-E3']]}": "attended", "walkin_employee_id": str(emp["LN-E2"])}, U("ln.trn"))
         check("walk-in added as attended", q1("SELECT status FROM hrm_course_invites WHERE session_id=? AND "
                                               "employee_id=?", sid, emp["LN-E2"])["status"] == "attended")
+        check("a class that has not begun cannot close its register (124)", L.close_register(sid, U("ln.trn"))
+              == (False, "hrm.learn.err.not_started") and q1("SELECT status FROM hrm_course_sessions WHERE id=?", sid)
+              ["status"] == "open")
+        L.assign(c_class, MultiDict([("employee_ids", str(emp["LN-E3"]))]), U("ln.trn"))
+        conn = get_db()          # the class takes place
+        conn.execute("UPDATE hrm_course_sessions SET starts_at=? WHERE id=?",
+                     ((today - timedelta(days=1)).isoformat() + " 07:00:00", sid))
+        nid = {st: conn.execute("INSERT INTO hrm_training_needs (employee_id, course_id, source, status, created_at) "
+                                "VALUES (?,?,'appraisal',?,'2026-01-01')", (emp["LN-E3"], c_class, st)).lastrowid
+               for st in ("open", "dismissed")}
+        nid["other"] = conn.execute("INSERT INTO hrm_training_needs (employee_id, course_id, source, status, created_at) "
+                                    "VALUES (?,?,'appraisal','open','2026-01-01')", (emp["LN-E3"], c_free)).lastrowid
+        conn.commit()
+        conn.close()
         ok, n = L.close_register(sid, U("ln.trn"))
+        got = {k: q1("SELECT status FROM hrm_training_needs WHERE id=?", i)["status"] for k, i in nid.items()}
+        check("finishing the course closes the open need for it, not a dismissed one nor another course's (112)",
+              got == {"open": "done", "dismissed": "dismissed", "other": "open"}, got)
         check("closing the register completes the course for attendees", ok and n == 2 and q1(
             "SELECT status, cert_expires_on FROM hrm_enrolments WHERE course_id=? AND employee_id=?", c_class,
             emp["LN-E3"])["status"] == "completed")
@@ -433,6 +450,11 @@ def run():
         L.assign(c_fork, MultiDict([("employee_ids", str(emp["LN-E3"]))]), U("ln.trn"))
         e3 = q1("SELECT id FROM hrm_enrolments WHERE course_id=? AND employee_id=?", c_fork, emp["LN-E3"])
         L.enrol_action(e3["id"], "complete", {"score": "85"}, U("ln.trn"))
+        conn = get_db()
+        conn.execute("UPDATE hrm_course_sessions SET starts_at=? WHERE id=?",
+                     ((today - timedelta(days=1)).isoformat() + " 07:00:00", sid2))
+        conn.commit()
+        conn.close()
         ok, n = L.close_register(sid2, U("ln.trn"))
         en1 = [r["status"] for r in qa("SELECT status FROM hrm_enrolments WHERE course_id=? AND employee_id=?",
                                        c_fork, emp["LN-E1"])]
@@ -534,6 +556,9 @@ def run():
               other.get(f"/hr/skills/employee/{emp['LN-E1']}").status_code == 404)
         check("the line manager opens the team member's record",
               mgr.get(f"/hr/training?employee_id={emp['LN-E1']}").status_code == 200)
+        body = {n: client(n).get(f"/hr/training?employee_id={emp['LN-E1']}").get_data(as_text=True) for n in ("ln.trn", "ln.hrm")}
+        check("the way back is the employee file only for who may open it", f'/hr/employees/{emp["LN-E1"]}"' in body["ln.hrm"]
+              and f'/hr/employees/{emp["LN-E1"]}"' not in body["ln.trn"])
         r = me.get(f"/hr/training?employee_id={emp['LN-E1']}")
         check("the employee is sent to their own page", r.status_code == 302 and "/hr/me/learning" in r.location)
         rq_page = other.get(f"/hr/learning/requests/{rq2}")
@@ -561,6 +586,42 @@ def run():
         check("approvals inbox titles the training process with the lane key",
               "hrm.learn.proc.p7a_training" in mgr.get("/hr/approvals").get_data(as_text=True)
               or not [t for t in wf.pending_for(U("ln.mgr")) if t["process_key"] == "p7a_training"])
+
+        # ---- a request for a course already assigned to the person (111) ------------------------------
+        ok, c_dup = L.course_save({"code": "LC-DUP", "title_en": "Demo pressing", "delivery_mode": "self_paced",
+                                   "category": "technical", "requires_approval": "1"}, U("ln.trn"))
+        L.assign(c_dup, MultiDict([("employee_ids", str(emp["LN-E1"]))]), U("ln.trn"))
+        ed = q1("SELECT * FROM hrm_enrolments WHERE course_id=? AND employee_id=?", c_dup, emp["LN-E1"])
+        ok, rd = L.request_create({"course_id": str(c_dup), "justification": "Need it"}, U("ln.emp"))
+        inst = q1("SELECT wf_instance_id FROM hrm_training_requests WHERE id=?", rd)["wf_instance_id"]
+        for who in ("ln.mgr", "ln.trn"):
+            t = next(t for t in wf.pending_for(U(who)) if t["instance_id"] == inst)
+            wf.act(t["id"], U(who), "approve", None)
+        r = q1("SELECT * FROM hrm_training_requests WHERE id=?", rd)
+        check("approved request is linked to the enrolment that was already open, both ways", r["status"] == "approved"
+              and r["enrolment_id"] == ed["id"] and q1("SELECT request_id FROM hrm_enrolments WHERE id=?", ed["id"])
+              ["request_id"] == rd, r)
+        L.enrol_action(ed["id"], "complete", {}, U("ln.trn"))
+        check("... so completing the course closes the request", q1("SELECT status FROM hrm_training_requests WHERE id=?",
+                                                                    rd)["status"] == "completed")
+        conn = get_db()          # requests left orphaned by the old code: one finished since, one still running
+        orph = {}
+        for code, st in (("LN-E1", "completed"), ("LN-E3", "in_progress"), ("LN-E2", None)):
+            if st:
+                conn.execute("INSERT INTO hrm_enrolments (course_id, employee_id, status, completed_at, created_at) VALUES "
+                             "(?,?,?,?,'2026-01-02')", (c_dup, emp[code], st, "2026-02-01 08:00:00" if st == "completed"
+                                                        else None))
+            orph[code] = conn.execute("INSERT INTO hrm_training_requests (employee_id, course_id, status, created_at) "
+                                      "VALUES (?,?,'approved','2026-01-03 08:00:00')", (emp[code], c_dup)).lastrowid
+        conn.commit()
+        from app.hrm.learn import schema as LS
+        for _ in range(2):       # safe to run twice
+            LS.create_and_seed(conn)
+        conn.close()
+        got = {k: q1("SELECT status, enrolment_id FROM hrm_training_requests WHERE id=?", i) for k, i in orph.items()}
+        check("old orphan requests are repaired once: closed, linked, or left when there is no enrolment",
+              got["LN-E1"]["status"] == "completed" and got["LN-E3"]["status"] == "approved"
+              and got["LN-E3"]["enrolment_id"] and got["LN-E2"] == {"status": "approved", "enrolment_id": None}, got)
 
         # ---- every page renders --------------------------------------------------------------------
         ids = {"cid": c_online, "sid": sid, "rid": rq2, "emp_id": emp["LN-E1"]}

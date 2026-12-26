@@ -49,7 +49,7 @@
   <table class="tbl" data-lv-key="hrm-vac-apps">
     <thead><tr><th data-i18n="hrm.rec.f.candidate">Candidate</th><th data-i18n="hrm.rec.f.stage">Stage</th>
       <th data-i18n="hrm.rec.app.match">Match</th><th data-i18n="hrm.rec.f.source">Source</th>
-      <th data-i18n="hrm.rec.app.shortlisted">Shortlisted</th><th data-lv-label="Actions"></th></tr></thead>
+      <th data-i18n="hrm.rec.app.shortlisted">Shortlisted</th><th data-i18n="hrm.rec.f.actions">Actions</th></tr></thead>
     <tbody>
     {% for a in apps %}
     <tr data-lv-board="{{ a.stage }}|{{ a.stage }}|hrm.rec.st.{{ a.stage }}" data-lv-href="{{ url_for('hrm_recruit.application', aid=a.id) }}">

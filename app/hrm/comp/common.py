@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 
 from app.db import get_db, utcnow
 from app.hrm import contracts as k, workflow as wf
+from app.hrm.dbx import bulk_insert
 from app.security import user_has_permission
 
 
@@ -54,7 +55,7 @@ def money_in(v, code="hrm.comp.err.amount", allow_zero=False):
 
 
 def pct_in(v, code="hrm.comp.err.pct", lo=Decimal("-100"), hi=Decimal("1000")):
-    s = str(v if v is not None else "").replace("%", "").strip()
+    s = k.western(v).replace("%", "").strip()
     if not s:
         return None
     try:
@@ -132,6 +133,22 @@ def username_of_employee(conn, emp_id):
     uid = wf._user_of_employee(conn, emp_id)
     r = uid and conn.execute("SELECT username FROM users WHERE id=?", (uid,)).fetchone()
     return r["username"] if r else None
+
+
+def usernames_of(conn, emp_ids):
+    """{employee_id: username} of `emp_ids` who have a verified account (one query for any number of people)."""
+    want = set(emp_ids)
+    return {r["id"]: r["username"] for r in conn.execute("SELECT e.id, u.username " + wf._LINK).fetchall()
+            if r["id"] in want}
+
+
+def bell_many(conn, rows):
+    """bell() for a whole run: [(username, ext_key, title, message, link)], a few round trips in all. The keys
+    are new by nature (a fresh enrolment, a cycle applied once), so nothing is looked up first."""
+    now = utcnow()
+    bulk_insert(conn, "notifications", ("severity", "module", "title", "message", "target_user", "link", "ext_key",
+                                        "created_at"),
+                [("info", "hrm", title, message, u, link, f"{key}:{u}", now) for u, key, title, message, link in rows])
 
 
 def my_emp(conn, user):

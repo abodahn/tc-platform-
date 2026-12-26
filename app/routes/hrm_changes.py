@@ -1,10 +1,12 @@
 """HR lane A: P2.4 job change (transfer / promotion / salary) at /hr/changes."""
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
-from app.auth import current_user, login_required
+from app.auth import current_user, login_required, permission_required
 from app.db import get_db
+from app.hrm import contracts as k
 from app.hrm.changes import services as CH
 from app.hrm.core import services as S
+from app.hrm.er.services import raise_holds
 from app.routes.hrm_core import lang, wf_panel
 from app.security import user_has_permission
 
@@ -18,7 +20,25 @@ def changes():
     f = {k: request.args.get(k, "") for k in ("status", "kind", "q")}
     return render_template("hrm/changes/list.html", rows=CH.listing(user, f, lang(user)), f=f,
                            can_new=user_has_permission(user, "hrm_changes_manage") or S.has_team(user),
-                           active="hrm_changes")
+                           statuses=CH.STATUSES, active="hrm_changes")
+
+
+@bp.route("/changes/allowances", methods=["GET", "POST"])
+@login_required
+@permission_required("hrm_core_manage")
+def allowances():
+    """The short list of fixed allowances a pay change may set (names only, never amounts)."""
+    user = current_user()
+    if request.method == "POST":
+        err = CH.save_allowance(user, request.form)
+        flash(err or "hrm.msg.saved", "error" if err else "success")
+        return redirect(url_for("hrm_changes.allowances"))
+    conn = get_db()
+    try:
+        rows = list(k.allowances(conn).values())
+    finally:
+        conn.close()
+    return render_template("hrm/changes/allowances.html", rows=rows, active="hrm_changes")
 
 
 @bp.route("/changes/new", methods=["GET", "POST"])
@@ -31,6 +51,14 @@ def change_new():
         emp = S.get_employee(conn, emp_id, lang(user)) if emp_id else None
         allowed = CH.can_request(user, emp, conn) if emp else (
             user_has_permission(user, "hrm_changes_manage") or S.has_team(user))
+        fields = CH.pay_fields(conn, emp["id"], S.today(), lang(user)) if emp else []
+        paid = conn.execute("SELECT MAX(period) AS p FROM hrm_pay_periods WHERE status IN ('locked','paid')").fetchone()["p"]
+        rating = None
+        if emp and allowed:             # shown only to somebody who may open that review; information, no formula
+            from app.hrm.perf import services as PF
+            if PF.is_manager_of(conn, user, emp["id"]) or PF.hr_scope(conn, user, emp["id"]):
+                rating = PF.last_shared_rating(conn, [emp["id"]]).get(emp["id"])
+        hold = raise_holds(conn, {emp["id"]}).get(emp["id"]) if emp and allowed else None
     finally:
         conn.close()
     if not allowed:
@@ -49,9 +77,11 @@ def change_new():
             if user_has_permission(user, "hrm_changes_manage") else S.team(user, lang(user))
         me = S.my_employee_id(user)
         choices = [c for c in choices if c["id"] != me and c["status"] == "active"]
-    return render_template("hrm/changes/new.html", emp=emp, choices=choices, opts=S.org_options(lang(user)),
+    return render_template("hrm/changes/new.html", emp=emp, hold=hold, choices=choices, opts=S.org_options(lang(user)),
                            form=request.form, kinds=CH.KINDS, amounts=user_has_permission(user, "hrm_pay_amounts_view"),
-                           threshold=S.setting("p24_fm_threshold_pct", ""), active="hrm_changes")
+                           threshold=S.setting("p24_fm_threshold_pct", ""), fields=fields, paid=paid,
+                           active="hrm_changes",
+                           last_rating=rating, lang=lang(user))
 
 
 @bp.route("/changes/<int:cid>")
@@ -63,6 +93,22 @@ def change(cid):
         abort(404)
     return render_template("hrm/changes/detail.html", ch=ch, dims=CH.DIMS, panel=wf_panel(user, ch["wf_instance_id"]),
                            active="hrm_changes")
+
+
+@bp.route("/changes/<int:cid>/edit", methods=["POST"])
+@login_required
+def change_edit(cid):
+    err = CH.amend(current_user(), cid, request.form)
+    flash(err or "hrm.chg.msg.amended", "error" if err else "success")
+    return redirect(url_for("hrm_changes.change", cid=cid))
+
+
+@bp.route("/changes/<int:cid>/cancel", methods=["POST"])
+@login_required
+def change_cancel(cid):
+    err = CH.withdraw(current_user(), cid, request.form.get("reason"))
+    flash(err or "hrm.chg.msg.withdrawn", "error" if err else "success")
+    return redirect(url_for("hrm_changes.change", cid=cid))
 
 
 @bp.route("/changes/<int:cid>/letter.pdf")

@@ -10,6 +10,9 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from app.db import get_db, utcnow
 
+from app.hrm.core import pii
+from app.timefmt import local
+
 from . import common as c
 from . import emails
 from . import services as rs
@@ -76,8 +79,10 @@ def create_application(cand_id, vac_id, user, source=None, internal=False):
             return False, "not_found"
         if v["status"] not in rs.VAC_LIVE:
             return False, "vacancy_closed"
-        if k["status"] in ("blacklisted", "hired"):
+        former = rs.left_company(conn, cand_id) if k["status"] == "hired" else None
+        if k["status"] == "blacklisted" or k["status"] == "hired" and not former:
             return False, "candidate_" + k["status"]
+        k["former_employee_id"] = former or k["former_employee_id"]
         # lane J: a former employee flagged 'blacklisted' at exit is refused (not_eligible is shown on the file)
         from app.hrm.recruit.extras_j import rehire_flag
         if (rehire_flag(conn, k) or {}).get("rehire_status") == "blacklisted":
@@ -95,8 +100,9 @@ def create_application(cand_id, vac_id, user, source=None, internal=False):
                            (cand_id, vac_id, source or k["source"], match_score(conn, cand_id, v["job_id"]),
                             None if internal else user["id"], now, now, now)).lastrowid
         rs._ref(conn, "hrm_applications", "APP", aid)
-        if k["status"] == "archived":
-            conn.execute("UPDATE hrm_candidates SET status='active' WHERE id=?", (cand_id,))
+        if k["status"] in ("archived", "hired"):       # hired = a former employee coming back (left_company above)
+            conn.execute("UPDATE hrm_candidates SET status='active', former_employee_id=?, updated_at=? WHERE id=?",
+                         (k["former_employee_id"], now, cand_id))
         _stage_event(conn, aid, "created", None, "application_form",
                      "age not verified" if el["age"] is None else None, user)
         conn.commit()
@@ -129,7 +135,7 @@ def sync_application(conn, a):
         stage, status = i["current_step"], "active"
     elif i["status"] == "completed":
         stage = i["outcome"] if i["outcome"] in OUTCOMES else "not_selected"
-        status = "hired" if stage == "hired" else "rejected"
+        status = stage if stage in ("hired", "withdrawn") else "rejected"
     else:
         stage, status = "withdrawn", "withdrawn"
     if (stage, status) != (a["stage"], a["status"]):
@@ -215,6 +221,18 @@ def shortlist(aid, user, on):
     return True, aid
 
 
+def end_application(conn, a, user, reason):
+    """Withdrawn: the workflow, the application and any offer still alive on it. Does not commit."""
+    c.wf_cancel(conn, a["wf_instance_id"], user.get("username"), reason)
+    conn.execute("UPDATE hrm_applications SET status='withdrawn', stage='withdrawn', updated_at=? WHERE id=?",
+                 (utcnow(), a["id"]))
+    _stage_event(conn, a["id"], "withdrawn", a["stage"], "withdrawn", reason, user)
+    for o in conn.execute("SELECT id FROM hrm_offers WHERE application_id=? AND status IN (%s)"
+                          % ",".join("?" * len(OFFER_LIVE)), (a["id"], *OFFER_LIVE)).fetchall():
+        conn.execute("UPDATE hrm_offers SET status='withdrawn', updated_at=? WHERE id=?", (utcnow(), o["id"]))
+        _oevent(conn, o["id"], "withdrawn", reason, user)
+
+
 def withdraw(aid, user, reason):
     if not c.text(reason):
         return False, "reason_required"
@@ -223,10 +241,7 @@ def withdraw(aid, user, reason):
         a = get_application(conn, aid)
         if not a or a["status"] != "active":
             return False, "bad_state"
-        c.wf_cancel(conn, a["wf_instance_id"], user.get("username"), reason)
-        conn.execute("UPDATE hrm_applications SET status='withdrawn', stage='withdrawn', updated_at=? WHERE id=?",
-                     (utcnow(), aid))
-        _stage_event(conn, aid, "withdrawn", a["stage"], "withdrawn", reason, user)
+        end_application(conn, a, user, reason)
         conn.commit()
     finally:
         conn.close()
@@ -380,6 +395,26 @@ def _panel_ids(form):
     return out
 
 
+def _tell_candidate(iid, kind, user, reason=None):
+    """The candidate's e-mail about their interview; the result goes on the application's timeline."""
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT i.application_id, i.scheduled_at, i.mode, i.location, i.meeting_link, k.full_name, "
+                         "k.email, k.lang, v.title_en, v.title_ar FROM hrm_interviews i JOIN hrm_applications a ON "
+                         "a.id=i.application_id JOIN hrm_candidates k ON k.id=a.candidate_id JOIN hrm_vacancies v ON "
+                         "v.id=a.vacancy_id WHERE i.id=?", (iid,)).fetchone()
+        lang = r["lang"] or "ar"
+        res = emails.send(kind, lang, r["email"], name=r["full_name"],
+                          position=(r["title_ar"] if lang == "ar" else None) or r["title_en"],
+                          when=local(r["scheduled_at"], 16, clt=False), mode=emails.MODE[r["mode"]][lang != "ar"],
+                          place=r["meeting_link"] if r["mode"] == "online" else r["location"], reason=reason)
+        _stage_event(conn, r["application_id"], "email", None, None, f"{kind}: {res}", user)
+        conn.commit()
+    finally:
+        conn.close()
+    return res
+
+
 def schedule(aid, form, user):
     """Schedule one of the four interview steps. The technical interview's panel
     always includes the hiring manager (the deck: the HM runs it)."""
@@ -425,6 +460,7 @@ def schedule(aid, form, user):
         conn.commit()
     finally:
         conn.close()
+    _tell_candidate(iid, "interview", user)
     c.audit(user, "hrm_rec_interview_schedule", f"interview {iid} app {aid}")
     return True, iid
 
@@ -435,12 +471,21 @@ def reschedule(iid, form, user):
         return False, "bad_datetime"
     conn = get_db()
     try:
+        iv = get_interview(conn, iid)
         n = conn.execute("UPDATE hrm_interviews SET scheduled_at=?, location=COALESCE(?, location), updated_at=? "
                          "WHERE id=? AND status='scheduled'", (at, c.text(form.get("location"), 160), utcnow(), iid)).rowcount
+        if n:
+            _stage_event(conn, iv["application_id"], "interview", None, iv["stage_key"], f"{iv['scheduled_at']} -> {at}", user)
+            c.bell(conn, [p["username"] for p in iv["panel"] if p["user_id"] != user["id"]], "Interview moved",
+                   f"{iv['full_name']} · {iv['title_en']}", f"/hr/recruit/interviews/{iid}")
         conn.commit()
     finally:
         conn.close()
-    return (True, iid) if n else (False, "bad_state")
+    if not n:
+        return False, "bad_state"
+    _tell_candidate(iid, "interview_changed", user)
+    c.audit(user, "hrm_rec_interview_reschedule", f"interview {iid}: {iv['scheduled_at']} -> {at}")
+    return True, iid
 
 
 def panel_add(iid, form, user):
@@ -550,9 +595,14 @@ def iv_set_state(iid, user, action, reason=None):
             return False, "bad_state"
         conn.execute("UPDATE hrm_interviews SET status=?, updated_at=? WHERE id=?", (new, utcnow(), iid))
         _stage_event(conn, iv["application_id"], "interview_" + new, iv["stage_key"], None, reason, user)
+        if new == "cancelled":
+            c.bell(conn, [p["username"] for p in iv["panel"] if p["user_id"] != user["id"]], "Interview cancelled",
+                   f"{iv['full_name']} · {iv['title_en']}", f"/hr/recruit/interviews/{iid}")
         conn.commit()
     finally:
         conn.close()
+    if new == "cancelled":
+        _tell_candidate(iid, "interview_cancelled", user)
     c.audit(user, "hrm_rec_interview_" + action, f"interview {iid}")
     return True, iid
 
@@ -615,6 +665,12 @@ def _terms(form, vac=None, o=None):
             "valid_until": vu, "conditions": c.text(form.get("conditions"), 2000)}
 
 
+def _request_stopped(conn, v):
+    """No offer goes out on a request that is on hold, cancelled or closed."""
+    r = conn.execute("SELECT status FROM hrm_requisitions WHERE id=?", ((v or {}).get("requisition_id"),)).fetchone()
+    return bool(r) and r["status"] in ("on_hold", "cancelled", "closed")
+
+
 def create_offer(aid, form, user):
     if not c.can(user, c.RM):
         return False, "forbidden"
@@ -627,6 +683,8 @@ def create_offer(aid, form, user):
                         % ",".join("?" * len(OFFER_LIVE)), (aid, *OFFER_LIVE)).fetchone():
             return False, "offer_exists"
         v = rs.get_vacancy(conn, a["vacancy_id"])
+        if _request_stopped(conn, v):
+            return False, "request_stopped"
         try:
             vals = {**_terms(form, v), **_pay(form, user)}
         except ValueError as e:
@@ -713,6 +771,14 @@ def _out_of_band(o):
     return bool((o.get("band_min") and s < c.k.money(o["band_min"])) or (o.get("band_max") and s > c.k.money(o["band_max"])))
 
 
+def _bell_offer(conn, o, user, title):
+    """The drafter and the recruiters hear what the approver did with their offer."""
+    who = [(c.user_row(conn, o["created_by_user_id"]) or {}).get("username")]
+    who += [u["username"] for u in c.users_with_role(conn, "hr_recruiter")]
+    c.bell(conn, [u for u in who if u != user.get("username")], title, f"{o['ref']} · {o['full_name']}",
+           f"/hr/recruit/offers/{o['id']}")
+
+
 def approve_offer(oid, form, user):
     """HR approval: never the drafter (segregation of duties); the salary must be
     set; a salary outside the grade band needs a written exception."""
@@ -743,6 +809,7 @@ def approve_offer(oid, form, user):
         conn.execute("UPDATE hrm_offers SET status='approved', exception_reason=?, approved_by_user_id=?, approved_at=?, "
                      "updated_at=? WHERE id=?", (exc, user["id"], utcnow(), utcnow(), oid))
         _oevent(conn, oid, "approved", ("exception: " + exc) if exc else None, user)
+        _bell_offer(conn, o, user, "Offer approved: send it to the candidate")
         conn.commit()
     finally:
         conn.close()
@@ -761,6 +828,7 @@ def return_offer(oid, user, reason):
                          (utcnow(), oid)).rowcount
         if n:
             _oevent(conn, oid, "returned", reason, user)
+            _bell_offer(conn, get_offer(conn, oid), user, "Offer returned for correction")
         conn.commit()
     finally:
         conn.close()
@@ -822,6 +890,9 @@ def send_offer(oid, form, user):
     if o.get("basic_salary"):
         pay = (f"الراتب الأساسي: {o['basic_salary']} {o['currency']}\n" if lang == "ar"
                else f"Basic salary: {o['basic_salary']} {o['currency']}\n")
+    if o.get("allowances"):
+        pay += (f"البدلات الشهرية: {o['allowances']} {o['currency']}\n" if lang == "ar"
+                else f"Monthly allowances: {o['allowances']} {o['currency']}\n")
     mail = emails.send("offer", lang, o.get("cand_email"), name=o["full_name"], position=o["position"],
                        joining_date=o["joining_date"], probation_months=o["probation_months"],
                        valid_until=o["valid_until"], pay_line=pay)
@@ -836,6 +907,18 @@ def send_offer(oid, form, user):
         conn.close()
     c.audit(user, "hrm_rec_offer_send", f"offer {oid} email={mail}")
     return True, oid
+
+
+def _tell_filled(conn, vid, oid):
+    """The last seat was just taken: the recruiters hear how many people on this vacancy still wait for an answer."""
+    v = rs.get_vacancy(conn, vid)
+    n = conn.execute("SELECT COUNT(*) AS n FROM hrm_applications WHERE vacancy_id=? AND status='active'", (vid,)).fetchone()["n"]
+    if v["status"] != "closed" or not n:
+        return
+    sent = conn.execute("SELECT COUNT(*) AS n FROM hrm_offers o JOIN hrm_applications a ON a.id=o.application_id "
+                        "WHERE a.vacancy_id=? AND a.status='active' AND o.status='sent'", (vid,)).fetchone()["n"]
+    c.bell(conn, [u["username"] for u in c.users_with_role(conn, "hr_recruiter")], "Vacancy filled, candidates still waiting",
+           f"{v['ref']} · {n} still in selection, {sent} with an offer sent", f"/hr/recruit/vacancies/{vid}", f"hrm:vacfull:{oid}")
 
 
 def respond_offer(oid, outcome, form, user):
@@ -946,6 +1029,9 @@ def respond_offer(oid, outcome, form, user):
                      "('submitted','under_review')", (now, o["candidate_id"]))
         conn.commit()
         sync_application(conn, get_application(conn, o["application_id"]))
+        if v0 and v0["status"] in rs.VAC_LIVE:
+            _tell_filled(conn, v0["id"], oid)
+            conn.commit()
     finally:
         conn.close()
     open_employee_file(emp_id, user)
@@ -1096,11 +1182,17 @@ def ref_update(oid, ref_id, form, user):
 # ======================================================= accepted offer -> P2.1 draft
 def create_draft_employee(conn, o, user):
     """The accepted offer opens a DRAFT employee file for lane A's P2.1 (file_status
-    'open', employment_status 'draft', not active until P2.1 activates it). Copies
-    only what HR needs to open the file; the national ID is collected in P2.1.
-    Does not commit."""
+    'open', employment_status 'draft', not active until P2.1 activates it), carrying what
+    recruitment already collected (the national ID stays encrypted) and the offer it came
+    from, so nobody types it twice. Does not commit."""
     k = rs.get_candidate(conn, o["candidate_id"])
     v = rs.get_vacancy(conn, o["vacancy_id"]) or {}
+    nid = pii.dec(k.get("national_id_enc")) or None
+    nid_hash = pii.keyed_hash(nid)
+    if nid and conn.execute("SELECT 1 FROM prob_employees WHERE national_id_hash=? AND COALESCE(is_deleted,0)=0 AND "
+                            "COALESCE(employment_status,'')<>'exited'", (nid_hash,)).fetchone():
+        nid = nid_hash = None              # another live file holds it: Personnel sorts that out, nothing is copied
+    birth = k.get("birth_date") or pii.nid_birth(nid) or None          # an older candidate file may lack it
     hm = c.user_row(conn, v.get("requester_user_id"))
     hm_emp = c.employee_of(conn, hm) if hm else None
     dept = conn.execute("SELECT name_en FROM hrm_departments WHERE id=?", (o["dept_id"],)).fetchone() \
@@ -1112,14 +1204,98 @@ def create_draft_employee(conn, o, user):
         "INSERT INTO prob_employees (employee_code, employee_name, department, designation, direct_manager, "
         "employment_type, joining_date, probation_start_date, probation_end_date, active, is_deleted, dept_id, job_id, "
         "grade_id, manager_employee_id, hire_date, employment_status, contract_type, birth_date, nationality, "
-        "file_status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,0,0,?,?,?,?,?,'draft',?,?,?,'open',?,?)",
+        "file_status, created_at, updated_at, offer_id, name_ar, phone, email, address, national_id_enc, "
+        "national_id_hash) VALUES (?,?,?,?,?,?,?,?,?,0,0,?,?,?,?,?,'draft',?,?,?,'open',?,?,?,?,?,?,?,?,?)",
         (code, k["full_name"], dept["name_en"] if dept else None, o["position"],
          (hm or {}).get("full_name") or (hm or {}).get("username"), o["employment_type"], jd.isoformat(),
          jd.isoformat(), (c.add_months(jd, o["probation_months"] or 3) - c.timedelta(days=1)).isoformat(),
          o.get("dept_id"), v.get("job_id"), o.get("grade_id"), hm_emp, jd.isoformat(), None,
-         k.get("birth_date"), k.get("nationality"), now, now)).lastrowid
+         birth, k.get("nationality"), now, now, o["id"], k.get("name_ar"), k.get("mobile"),
+         k.get("email"), k.get("city"), pii.enc(nid), nid_hash)).lastrowid
     # no 'hired' lifecycle event here: P2.1 activation (lane A) writes it once the file is activated
     return emp_id
+
+
+_PAPER = {"id": "national_id", "certificate": "qualification"}     # candidate paper -> P2.1 checklist line
+
+
+def _hand_over_papers(conn, emp_id, user):
+    """The ID copy and the certificate the candidate already gave land on the P2.1 checklist as
+    received; Personnel still verifies each one. A file the checklist cannot hold (a Word file, over
+    its size limit) stays on the candidate."""
+    from app.hrm.core import services as core
+    for d in conn.execute("SELECT d.doc_type, d.file_name, d.content_type, d.content_b64, d.file_size FROM hrm_cand_docs d "
+                          "JOIN hrm_offers o ON o.candidate_id=d.candidate_id JOIN prob_employees e ON e.offer_id=o.id "
+                          "WHERE e.id=? AND d.content_b64 IS NOT NULL ORDER BY d.id DESC", (emp_id,)).fetchall():
+        if d["doc_type"] in _PAPER and d["content_type"] in {m for _, m in core.DOC_MAGIC} \
+                and (d["file_size"] or 0) <= core.DOC_MAX_BYTES:
+            conn.execute("UPDATE hrm_employee_docs SET status='received', note=?, file_name=?, content_type=?, content_b64=?, "
+                         "file_size=?, updated_by=?, updated_at=? WHERE employee_id=? AND doc_type=? AND status='missing'",
+                         ("from recruitment, not verified", d["file_name"], d["content_type"], d["content_b64"],
+                          d["file_size"], user.get("username"), utcnow(), emp_id, _PAPER[d["doc_type"]]))
+
+
+def did_not_join(oid, user, reason):
+    """No-show on day 1, or a candidate who changes their mind after accepting. While the employee file is
+    still a draft, everything the acceptance opened is undone in one transaction: the file, its workflows,
+    the onboarding, the offer, the application and the seat. An activated employee leaves through P2.5."""
+    if not c.can(user, c.RM):
+        return False, "forbidden"
+    reason = c.text(reason, 500)
+    if not reason:
+        return False, "reason_required"
+    conn = get_db()
+    try:
+        o, now, by = get_offer(conn, oid), utcnow(), user.get("username")
+        e = conn.execute("SELECT id, employment_status, employee_name FROM prob_employees WHERE id=?",
+                         ((o or {}).get("employee_id"),)).fetchone()
+        if not o or not e:
+            return False, "not_found"
+        if e["employment_status"] != "draft":
+            return False, "already_employed"
+        if not (conn.execute("UPDATE hrm_offers SET status='withdrawn', updated_at=? WHERE id=? AND status='accepted'",
+                             (now, oid)).rowcount or 0):
+            return False, "bad_state"
+        _oevent(conn, oid, "did_not_join", reason, user)
+        for i in conn.execute("SELECT id FROM hrm_wf_instances WHERE subject_type='employee' AND subject_id=? AND "
+                              "status='open'", (e["id"],)).fetchall():
+            c.wf_cancel(conn, i["id"], by, reason)
+        conn.execute("UPDATE hrm_onb_plans SET status='cancelled', updated_at=? WHERE employee_id=? AND status='active'",
+                     (now, e["id"]))
+        conn.execute("UPDATE hrm_onb_preboarding SET status='cancelled', note=?, updated_at=? WHERE offer_id=?",
+                     (reason, now, oid))
+        conn.execute("UPDATE hrm_it_handoffs SET status='cancelled', done_note=? WHERE employee_id=? AND status='open'",
+                     (reason, e["id"]))
+        conn.execute("UPDATE hrm_contracts SET status='ended', updated_at=? WHERE employee_id=? AND status='active'",
+                     (now, e["id"]))
+        conn.execute("UPDATE prob_cases SET status='cancelled', updated_at=? WHERE employee_id=? AND status NOT IN "
+                     "('approved','rejected','closed','cancelled')", (now, e["id"]))
+        # the ID leaves the dead file, so the same person can be hired again
+        conn.execute("UPDATE prob_employees SET is_deleted=1, active=0, user_id=NULL, national_id_enc=NULL, "
+                     "national_id_hash=NULL, updated_at=? WHERE id=?", (now, e["id"]))
+        rs.release_headcount(conn, o["vacancy_id"], user, f"{o['ref']} did not join")
+        # the finished selection now ends 'withdrawn', so the application's status keeps following it
+        conn.execute("UPDATE hrm_wf_instances SET outcome='withdrawn', updated_at=? WHERE id=?", (now, o["wf_instance_id"]))
+        conn.execute("INSERT INTO hrm_wf_log (instance_id, from_step, to_step, action, actor, reason, at) "
+                     "VALUES (?,'end','end','did_not_join',?,?,?)", (o["wf_instance_id"], by, reason, now))
+        conn.execute("UPDATE hrm_applications SET status='withdrawn', stage='withdrawn', updated_at=? WHERE id=?",
+                     (now, o["application_id"]))
+        _stage_event(conn, o["application_id"], "withdrawn", "hired", "withdrawn", reason, user)
+        conn.execute("UPDATE hrm_candidates SET status='active', updated_at=? WHERE id=? AND status='hired'",
+                     (now, o["candidate_id"]))
+        conn.execute("UPDATE hrm_referrals SET status='not_hired', updated_at=? WHERE candidate_id=? AND status='hired' "
+                     "AND payment_status<>'paid'", (now, o["candidate_id"]))
+        hm = c.user_row(conn, (rs.get_vacancy(conn, o["vacancy_id"]) or {}).get("requester_user_id")) or {}
+        c.bell(conn, [hm.get("username")] + [u["username"] for u in c.users_with_role(conn, "hr_personnel", "it_onboarding")],
+               "New hire did not join", f"{e['employee_name']} · {o['joining_date']}", "/hr/onboarding/preboarding")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    c.audit(user, "hrm_rec_did_not_join", f"offer {oid} employee {e['id']}: accepted -> withdrawn, draft file removed")
+    return True, oid
 
 
 def open_employee_file(emp_id, user):
@@ -1131,6 +1307,7 @@ def open_employee_file(emp_id, user):
             from app.hrm.core import services as core
             if hasattr(core, "ensure_docs"):
                 core.ensure_docs(conn, emp_id)
+                _hand_over_papers(conn, emp_id, user)
                 conn.commit()
         except ImportError:
             pass

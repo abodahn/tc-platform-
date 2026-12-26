@@ -63,7 +63,7 @@ _HRA_LINKS = {
                ("hrm.core.nav.exits", "hrm_exit.exits", ("hrm_exit_view", "hrm_exit_manage")),
                ("hrm.core.nav.import", "hrm_core.import_page", ("hrm_core_manage", "hrm_changes_manage"))],
     "settings": [("hrm.core.nav.rules", "hrm_core.rules", "hrm_core_manage"),
-                 ("hrm.core.nav.links", "hrm_core.links", ("hrm_core_manage", "hrm_changes_manage"))],
+                 ("hrm.core.nav.links", "hrm_core.links", ("hrm_core_manage",))],
 }
 HUB_SECTIONS = [(k, i, (0 if k in ("self", "team", "people") else ph), _HRA_LINKS.get(k, []) + links)
                 for k, i, ph, links in HUB_SECTIONS]
@@ -194,7 +194,8 @@ def _decorate(user, tasks):
     # ---- HR lane H: a campaign / policy is approved on its page, where its content is shown ----
     for t in tasks:
         t["open_url"] = t["open_url"] or {"p9_campaign": "/hr/campaigns/%d",
-                                          "p9_policy": "/hr/policies-admin/versions/%d"}.get(t["process_key"], "")             .replace("%d", str(t["subject_id"])) or None
+                                          "p9_policy": "/hr/policies-admin/versions/%d",
+                                          "p23_payroll": "/hr/payroll/runs/%d"}.get(t["process_key"], "")             .replace("%d", str(t["subject_id"])) or None
     # ---- end lane H ----
     return tasks
 
@@ -233,10 +234,16 @@ def hub():
     counts = None
     if procs and unscoped:
         try:
-            counts = flowmap.step_counts([f["keys"][0] for f in procs])
+            counts = flowmap.step_counts([f["keys"][0] for f in procs] + home.other_keys(user))
         except Exception:       # the home page never 500s on the ring; it shows it without numbers
             current_app.logger.exception("hr map counts failed")
             counts = None
+    others = []
+    if counts is not None:
+        try:
+            others = home.other_open(user, counts)
+        except Exception:
+            current_app.logger.exception("hr other requests count failed")
     mine_steps = frozenset((t["process_key"], t["step_key"]) for t in tasks)
     lanes = flowmap.lanes(user, counts, mine_steps, en) if procs else []
     rtl = lang == "ar"
@@ -251,15 +258,20 @@ def hub():
         current_app.logger.exception("hr home story failed")
         facts = []
     role = "mgr" if procs else "emp"
+    try:
+        cards = home.cards(user)
+    except Exception:
+        current_app.logger.exception("hr home cards failed")
+        cards = []
     T = home.translator(lang)
-    return render_template("hrm/hub.html", role=role, pending=len(tasks), late=sum(1 for t in tasks if t.get("due_at") and t["due_at"] < now),
+    return render_template("hrm/hub.html", role=role, cards=cards, pending=len(tasks), late=sum(1 for t in tasks if t.get("due_at") and t["due_at"] < now),
                            waiting=waiting, now=now, facts=facts, hello=home.greeting(user, lang),
                            stages=stages, sel=sel, thread=thread, counted=counts is not None, me=me,
                            journey=home.journey(me) if role == "emp" else None, T=T, mine=mine,
                            plural=lambda n: home.plural(lang, n), fmt_days=home._num,
                            month=lambda p: home._month(T, p), desk_open=home.desk_open(lanes),
                            ago=lambda ts: home.ago(T, lang, ts, now),
-                           areas=desks.index(visible_nav_for(user)) if procs else [], active="hrm_hub")
+                           areas=desks.index(visible_nav_for(user)) if procs else [], others=others, active="hrm_hub")
 
 
 @bp.route("/approvals")
@@ -342,27 +354,12 @@ def flow(code=None):
 @login_required
 @permission_required(*HUB_PERMS)
 def approvals_act(task_id):
-    # ---- HR lane D: P1.1-P1.4 are acted on their record page, never here (it would skip their gates) ----
-    from app.hrm.recruit.common import task_record_url
-    url = task_record_url(task_id)
+    # a step whose evidence, signature, ratings or amounts live on its own page is acted there, never here
+    from app.hrm.admin.services import record_guard
+    url = record_guard(task_id)
     if url:
         flash("hrm.rec.wf.use_record", "error")
         return redirect(url)
-    # ---- end lane D ----
-    # ---- HR lane E: an appraisal step is acted on the review page (ratings / weights / note gates) ----
-    from app.hrm.perf.services import task_record_url as _hre_task_url
-    url = _hre_task_url(task_id)
-    if url:
-        flash("hrm.perf.err.use_record", "error")
-        return redirect(url)
-    # ---- end lane E ----
-    # ---- HR lane F: acted on the cycle / claim page (ctx sync, signature, status gates) ----
-    from app.hrm.comp.common import task_record_url as _f_url
-    url = _f_url(task_id)
-    if url:
-        flash("hrm.comp.wf.use_record", "error")
-        return redirect(url)
-    # ---- end lane F ----
     # the step's own yes/no flags (an unticked box posts nothing = no); act() takes only the step's `sets`
     data = {k: k in request.form for k in request.form.getlist("sets")}
     res = wf.act(task_id, current_user(), request.form.get("decision"), request.form.get("reason"), data)
@@ -371,7 +368,8 @@ def approvals_act(task_id):
               "success")
     else:
         e = res["error"]          # lanes A/C: workflow hooks veto with their own i18n key (hrm.*)
-        flash(_ERR.get(e, e if e.startswith("hrm.") else "hrm.msg.save_failed"), "error")
+        from app.routes.hrm_core import say
+        flash(_ERR.get(e, say(e) if e.startswith("hrm.") else "hrm.msg.save_failed"), "error")
     return redirect(url_for("hrm.approvals"))
 
 

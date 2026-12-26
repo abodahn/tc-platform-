@@ -3,6 +3,9 @@
       ('adjustments','hrm_pay.adjustments','Adjustments'), ('advances','hrm_pay.advances','Advances & loans'),
       ('penalties','hrm_pay.penalties','Penalties'), ('payslips','hrm_pay.payslips','Payslips'),
       ('statutory','hrm_pay.statutory','Statutory'), ('rules','hrm_pay.rules','Rules')] %}
-  <a href="{{ url_for(ep) }}" {% if tab == key %}aria-current="page"{% endif %} data-i18n="hrm.pay.tab.{{ key }}">{{ lbl }}</a>
+  {% if not (key == 'statutory' and dept_limit) %}<a href="{{ url_for(ep) }}" {% if tab == key %}aria-current="page"{% endif %} data-i18n="hrm.pay.tab.{{ key }}">{{ lbl }}</a>{% endif %}
   {% endfor %}
 </nav>
+{% if dept_limit %}
+<div class="pay-warn" style="margin:12px 0"><span data-i18n="hrm.pay.dept_limit">Your account is limited to one department, so you see and act on its employees only. Calculating, approving, locking or paying a whole month, the bank file and the statutory files need an account without this limit. If payroll is your job, ask IT to remove the department limit from your account. Your department:</span> <b>{{ dept_limit }}</b></div>
+{% endif %}

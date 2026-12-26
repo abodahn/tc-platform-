@@ -37,7 +37,7 @@
     {% elif t.is_traveller and t.status == 'booked' and t.advance_amount %}
     <form method="post" action="{{ url_for('hrm_trv.advance', rid=t.id) }}" class="hra-act">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <p class="muted" style="margin:0" data-i18n="hrm.trv.d.advance_help">The advance goes through the payroll advance approvals and is deducted from your pay.</p>
+      <p class="muted" style="margin:0" data-i18n="hrm.trv.d.advance_help">The advance goes through the payroll advance approvals. It is taken off this trip's expense claim; anything left is deducted from your pay.</p>
       <div><label for="inst" data-i18n="hrm.trv.d.installments">Instalments</label>
         <input id="inst" name="installments" type="number" min="1" max="12" value="1" dir="ltr"></div>
       <button class="btn btn-primary btn-sm" data-i18n="hrm.trv.d.advance_btn">Request the advance</button>
@@ -54,7 +54,7 @@
       <form method="post" action="{{ url_for('hrm_trv.expense', rid=t.id) }}" class="flex gap wrap" style="align-items:end">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div style="flex:1 1 180px"><label for="xr" data-i18n="hrm.trv.d.expense_ref">Expense claim reference</label>
-          <input id="xr" name="expense_ref" maxlength="40" dir="ltr" value="{{ t.expense_ref if t.expense_ref != no_claim else '' }}"></div>
+          <input id="xr" name="expense_ref" maxlength="40" dir="ltr" value="{{ t.expense_ref if t.expense_ref and t.expense_ref != no_claim else '' }}"></div>
         <label class="chk" style="flex:1 1 100%"><input type="checkbox" name="no_claim" value="1" {{ 'checked' if t.expense_ref == no_claim }}>
           <span data-i18n="hrm.trv.d.no_claim">There is no expense claim for this trip</span></label>
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.trv.save">Save</button>

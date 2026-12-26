@@ -163,7 +163,7 @@
     return c.textContent.replace(/\s+/g, " ").trim();
   }
   function setLabel(td, text) {
-    var t = td.hasAttribute("data-lv-tableonly") ? "" : text;
+    var t = td.hasAttribute("data-lv-tableonly") || td.colSpan > 1 ? "" : text;   // a full-width "nothing here" row has no column
     if (t) td.setAttribute("data-label", t); else td.removeAttribute("data-label");
   }
 
@@ -414,7 +414,7 @@
         store.set("lv:" + T.key + ":cols", JSON.stringify(T.hidden));
         applyCols(T);
       });
-      lab.append(cb, el("span", null, headText(th)));
+      lab.append(cb, label({ label: headText(th), i18n: th.getAttribute("data-i18n") }));
       box.append(lab);
     });
     var all = T.bar.querySelector("[data-lv-showall]");

@@ -3,6 +3,7 @@
   /hr/me/safety          my reports + the safety actions assigned to me
   /hr/safety             dashboard (days since the last lost-time injury, injuries, lost days, trend) + register
   /hr/safety/<id>        investigation (root cause), corrective / preventive actions, close, reopen, timeline
+  /hr/safety/<id>/files  photos and papers of the incident (audited opening)
 """
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
@@ -23,7 +24,7 @@ def _done(err, ok="hrm.msg.saved"):
 def report():
     user = current_user()
     if request.method == "POST":
-        iid, err = H.report(user, request.form)
+        iid, err = H.report(user, request.form, request.files.get("file"))
         if not err:
             flash("hrm.safe.msg.reported", "success")
             return redirect(url_for("hrm_safety.incident", iid=iid))
@@ -90,6 +91,27 @@ def update_action(aid):
         abort(404)
     _done(err)
     return redirect(url_for("hrm_safety.incident", iid=iid))
+
+
+@bp.route("/safety/<int:iid>/files", methods=["POST"])
+@login_required
+def add_file(iid):
+    err = H.add_file(current_user(), iid, request.files.get("file"))
+    if err == "hrm.safe.err.not_found":
+        abort(404)
+    _done(err)
+    return redirect(url_for("hrm_safety.incident", iid=iid))
+
+
+@bp.route("/safety/<int:iid>/files/<int:fid>")
+@login_required
+def open_file(iid, fid):
+    got = H.file(current_user(), iid, fid)
+    if not got:
+        abort(404)
+    from app.services.file_view import file_response
+    name, mime, raw = got
+    return file_response(raw, mime, name)
 
 
 @bp.route("/safety/<int:iid>/close", methods=["POST"])

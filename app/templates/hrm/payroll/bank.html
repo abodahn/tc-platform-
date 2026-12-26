@@ -22,11 +22,36 @@
     {% if pf.reconciled %}<span class="tag" data-i18n="hrm.pay.bank.reconciled">Reconciled to net pay</span>
     {% else %}<span class="tag pay-bad" data-i18n="hrm.pay.err.not_reconciled">Totals do not reconcile to net pay</span>{% endif %}
     {% if can('hrm_data_export') and show_amounts and pf.reconciled %}
-    <a data-file-download class="btn btn-primary" href="{{ url_for('hrm_pay.run_bank_xlsx', run_id=run.id) }}" data-i18n="hrm.pay.bank.download">Download bank Excel</a>
+    {% for s in pf.batches or [None] %}
+    <a data-file-download class="btn btn-primary" href="{{ url_for('hrm_pay.run_bank_xlsx', run_id=run.id, batch=s) }}"><span data-i18n="hrm.pay.bank.download">Download bank Excel</span>{% if s %} · {{ s|lt }}{% endif %}</a>
+    {% endfor %}
+    {% endif %}
+    {% if pf.blocked and run.status in ('disbursed', 'paid') %}
+    <span class="pay-warn" data-i18n="hrm.pay.bank.held_open">Held amounts stay open until the payment details are on the employee file.</span>
+    {% if can_release and pf.ready %}
+    <form method="post" action="{{ url_for('hrm_pay.held_release', run_id=run.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary"><span data-i18n="hrm.pay.bank.release">Release the held payments that are ready</span> · {{ pf.ready }}</button></form>
+    {% endif %}
     {% endif %}
     {% if not sensitive %}<span class="sub" data-i18n="hrm.pay.bank.masked">Account and ID numbers are masked for you.</span>{% endif %}
   </div>
 </div>
+
+{% if can_release %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.ret.new">A payment came back</h3></div>
+  <div class="panel-pad">
+    <p class="sub" data-i18n="hrm.pay.ret.sub">The bank refused it, or the cash was not collected. The amount is held again and owed to the employee. Correct the payment details on the employee file; then another person of Finance releases it and downloads its own bank file.</p>
+    <form class="pay-form" method="post" action="{{ url_for('hrm_pay.payment_returned', run_id=run.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.pay.f.employee_code">Employee code</span><input name="employee_code" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.return_ref">Bank return reference (or cash sheet number)</span><input name="reference" required minlength="3" maxlength="80"></label>
+      <button class="btn btn-primary" data-i18n="hrm.pay.ret.save">Record the return</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% include "hrm/payroll/_returned.html" %}
 
 {% for title_key, title, rows, kind in [('hrm.pay.bank.bank', 'Bank', pf.lines, 'bank'), ('hrm.pay.bank.cash', 'Cash', pf.cash, 'cash'), ('hrm.pay.bank.held', 'Held', pf.blocked, 'held')] %}
 {% if rows %}
@@ -45,7 +70,7 @@
       <tr>
         <td data-lv-primary><bdi>{{ l.employee_id }}</bdi> {{ l.name or '' }}</td>
         {% if kind == 'bank' %}<td>{{ l.channel }}</td><td class="pay-mono">{{ l.payee_ref if sensitive else mask(l.payee_ref) }}</td>{% endif %}
-        {% if kind == 'held' %}<td>{{ l.reason }}</td>{% endif %}
+        {% if kind == 'held' %}<td>{% if l.returned %}<span data-i18n="hrm.pay.held.returned">Payment came back</span> <bdi>{{ l.returned }}</bdi> · {% endif %}{% set hr = {'no bank account on file': 'none', 'bank account unreadable or invalid': 'bad', 'salary card without a National ID': 'nid', 'payment details recorded since: release the payment': 'ready'}.get(l.reason) %}<span{% if hr %} data-i18n="hrm.pay.held.{{ hr }}"{% endif %}>{{ l.reason }}</span></td>{% endif %}
         <td class="pay-num">{{ money(l.amount) }}</td>
       </tr>
       {% endfor %}

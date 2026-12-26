@@ -21,7 +21,7 @@
 </div>
 {% if emp.issues %}
 <div class="panel"><div class="panel-pad pay-stack">
-  {% for i in emp.issues %}<div class="pay-warn"><b class="{{ 'pay-bad' if i.severity == 'Critical' }}">{{ i.severity }}</b> <bdi>{{ i.code }}</bdi> — {{ i.message if show_amounts else '•••' }}</div>{% endfor %}
+  {% for i in emp.issues %}<div class="pay-warn"><b class="{{ 'pay-bad' if i.severity == 'Critical' }}" data-i18n="hrm.pay.sev.{{ i.severity }}">{{ i.severity }}</b> <bdi>{{ i.code }}</bdi> — {% if show_amounts %}<span data-i18n="hrm.pay.iss.{{ i.code }}">{{ i.message }}</span>{% if i.detail %} <bdi>{{ i.detail }}</bdi>{% endif %}{% else %}•••{% endif %}</div>{% endfor %}
 </div></div>
 {% endif %}
 <div class="panel">
@@ -43,7 +43,7 @@
         <td><span data-i18n="hrm.pay.cat.{{ l.category }}">{{ l.category }}</span></td>
         <td class="pay-num">{{ money(l.amount) }}</td>
         <td><bdi>{{ l.rule_id }}</bdi> {% if l.param_refs %}<span class="pay-trace"><bdi>{{ l.param_refs }}</bdi></span>{% endif %}</td>
-        <td class="pay-trace">{% if show_amounts %}{% for k, v in l.trace.items() %}<bdi>{{ k }}</bdi>={{ v }}{% if not loop.last %}; {% endif %}{% endfor %}{% else %}•••{% endif %}</td>
+        <td class="pay-trace">{% if show_amounts %}<span>{% for k, v in l.trace.items() %}<bdi dir="ltr">{{ k }}={{ v }}{% if not loop.last %};{% endif %}</bdi> {% endfor %}</span>{% else %}•••{% endif %}</td>
       </tr>
       {% endfor %}
       </tbody>

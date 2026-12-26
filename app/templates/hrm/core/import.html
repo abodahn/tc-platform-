@@ -11,6 +11,7 @@
   <div class="sub" data-i18n="hrm.core.imp.sub">Upload the export, check the preview, then apply. Nothing changes until you apply, and applying the same file twice changes nothing. USoft stays the reference until payroll runs here.</div>
 </div></div>
 
+{% if can_upload %}
 <form method="post" enctype="multipart/form-data" class="panel">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-head"><h3 data-i18n="hrm.core.imp.upload">Upload a file</h3>
@@ -18,12 +19,13 @@
   <div class="panel-pad">
     <div class="grid cols-2">
       <div class="field"><label data-i18n="hrm.core.imp.file">File</label><input type="file" name="file" accept="{{ accept }}" required></div>
-      {% if amounts %}<div class="field"><label data-i18n="hrm.core.imp.salary_from">Salaries take effect from (leave empty to skip salaries)</label><input type="date" name="salary_from"></div>{% endif %}
+      {% if amounts %}<div class="field"><label data-i18n="hrm.core.imp.salary_from">Salaries take effect from (empty = today)</label><input type="date" name="salary_from"></div>{% endif %}
     </div>
     <p class="muted" style="font-size:14px"><span data-i18n="hrm.core.imp.columns">Recognised columns (English, Arabic or Turkish headers)</span>: <span dir="ltr">{{ head|join(', ') }}</span></p>
     <button class="btn btn-primary btn-sm" data-i18n="hrm.core.imp.preview">Preview</button>
   </div>
 </form>
+{% endif %}
 
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.imp.recent">Recent imports</h3></div><div class="panel-pad">
   <table class="tbl tbl-stack">

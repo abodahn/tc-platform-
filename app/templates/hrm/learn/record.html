@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% import "hrm/perf/_m.html" as m with context %}
 {% block title %}{{ emp.employee_name }} · training{% endblock %}
-{% set back_parent = url_for('hrm_core.employee', emp_id=emp.id) %}
+{% set back_parent = url_for('hrm_core.employee', emp_id=emp.id) if level == 'manager' or can('hrm_core_view') else url_for('hrm_learn.admin') %}
 {% block head %}{{ m.style() }}{% endblock %}
 {% block content %}
 <div class="hre">

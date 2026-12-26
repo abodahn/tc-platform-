@@ -15,7 +15,7 @@ HR lane E — learning and skills pages under /hr:
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
 from app.auth import current_user, login_required, permission_required
-from app.db import get_db
+from app.db import get_db, utcnow
 from app.hrm import workflow as wf
 from app.hrm.core import services as S
 from app.hrm.learn import services as L
@@ -159,7 +159,8 @@ def session(sid):
         people, depts = _people(conn, user), _depts(conn)
     finally:
         conn.close()
-    return render_template("hrm/learn/session.html", s=s, people=people, depts=depts, active="hrm_learn")
+    return render_template("hrm/learn/session.html", s=s, people=people, depts=depts, active="hrm_learn",
+                           begun=s["starts_at"] <= utcnow())
 
 
 @bp.route("/learning/invites/<int:iid>/<action>", methods=["POST"])
@@ -209,7 +210,8 @@ def request_detail(rid):
                 flash("hrm.learn.err.not_your_step", "error")
             else:
                 res = wf.act(t["id"], user, action, request.form.get("reason"))
-                flash(("hrm.learn.msg.decided" if res["ok"] else "hrm.learn.err.wf_" + res["error"]),
+                flash(("hrm.learn.msg.decided" if res["ok"] else res["error"] if res["error"].startswith("hrm.")
+                       else "hrm.learn.err.wf_" + res["error"]),
                       "success" if res["ok"] else "error")
         return redirect(url_for("hrm_learn.request_detail", rid=rid))
     mine = [t for t in wf.pending_for(user) if t["instance_id"] == r["wf_instance_id"]] if r["wf_instance_id"] else []

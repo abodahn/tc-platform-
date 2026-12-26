@@ -17,6 +17,8 @@
   {% if cmp_link %}<div class="flex gap wrap"><a class="btn btn-ghost btn-sm" href="{{ url_for('compliance.audit_detail', audit_id=a.id) }}" data-i18n="hrm.cmpl.open_cmp">Open in Compliance</a></div>{% endif %}
 </div>
 
+{% set open_major = b.findings|selectattr('severity', 'in', ['major', 'critical', 'zero_tolerance'])|selectattr('status', 'in', ['open', 'in_progress'])|list|length %}
+{% if b.full and open_major %}<div class="hra-blocked" role="note"><b>{{ open_major }}</b> <span data-i18n="hrm.cmpl.open_major">major or critical findings are still open. The audit can be completed while they are being corrected, but they are not solved.</span></div>{% endif %}
 {% if can_manage %}
 <form method="post" class="panel"><div class="panel-head"><h3 data-i18n="hrm.cmpl.details">Audit details</h3></div><div class="panel-pad">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">

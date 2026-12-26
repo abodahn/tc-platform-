@@ -200,6 +200,7 @@ def _review_page(rid, want_self):
             conn.rollback()
             courses = []
         pips = [dict(r) for r in conn.execute("SELECT id, ref, status FROM hrm_pips WHERE review_id=?", (rid,))]
+        decides = P.may_decide(conn, user, rv)
     finally:
         conn.close()
     mine = {t["step_key"]: t for t in P.my_tasks_on(user, rv.get("wf_instance_id"))}
@@ -207,6 +208,8 @@ def _review_page(rid, want_self):
     calc = P.compute(rv["goals"], rv["scores"], rv["goals_weight"], "manager") if level != "self" or v["shared"] else None
     return render_template("hrm/perf/review.html", rv=v, level=level, mine=mine, steps=steps, calc=calc,
                            witnesses=witnesses, courses=courses, pips=pips, levels=P.GOAL_LEVELS,
+                           can_appeal=level == "self" and not P.appeal_window(rv), appeal_days=P.appeal_days(),
+                           decides=decides,
                            active="hrm_me_reviews" if level == "self" else
                            ("hrm_team_appraisals" if level == "manager" else "hrm_perf"))
 
@@ -364,9 +367,9 @@ def pip_new():
                                                   f"WHERE {sql} AND {S.ACTIVE_SQL} AND COALESCE(e.is_deleted,0)=0 AND "
                                                   "e.id!=? ORDER BY e.employee_code LIMIT 3000", params + [me or -1])]
         else:
-            emps = [dict(r) for r in conn.execute("SELECT id, employee_code, employee_name FROM prob_employees WHERE "
-                                                  "manager_employee_id=? AND COALESCE(is_deleted,0)=0 ORDER BY "
-                                                  "employee_code", (me or -1,))]
+            emps = [dict(r) for r in conn.execute("SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e "
+                                                  f"WHERE e.manager_employee_id=? AND {S.ACTIVE_SQL} AND "
+                                                  "COALESCE(e.is_deleted,0)=0 ORDER BY e.employee_code", (me or -1,))]
         if not emps:
             abort(403)
         sel = request.args.get("employee_id", type=int)

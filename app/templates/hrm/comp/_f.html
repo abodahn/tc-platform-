@@ -1,6 +1,6 @@
 {# HR lane F shared bits (compensation, benefits, expenses).
    Import with: {% import "hrm/comp/_f.html" as f with context %} #}
-{% from "hrm/_wfr.html" import wfr %}
+{% from "hrm/_wfr.html" import wfa, wfr %}
 {% macro head() %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/table-views.css') }}">
 <style>
@@ -63,7 +63,7 @@ document.addEventListener("DOMContentLoaded", function () {
 {% macro tag(prefix, value) %}<span class="tag" data-i18n="{{ prefix }}{{ value }}">{{ (value or '—')|replace('_', ' ')|capitalize }}</span>{% endmacro %}
 
 {# salary components / sources are free text: only the known ones carry an i18n key #}
-{% macro comp_label(c) %}{% if c in ('basic', 'insurance_wage', 'housing', 'allow_transport') %}<span data-i18n="hrm.comp.comp.{{ c }}">{{ c }}</span>{% else %}<bdi>{{ c|replace('_', ' ') }}</bdi>{% endif %}{% endmacro %}
+{% macro comp_label(c, names={}) %}{% if c in names %}{{ names[c] }}{% elif c in ('basic', 'insurance_wage', 'housing', 'allow_transport') %}<span data-i18n="hrm.comp.comp.{{ c }}">{{ c }}</span>{% else %}<bdi>{{ c|replace('_', ' ') }}</bdi>{% endif %}{% endmacro %}
 {% macro src_label(src) %}{% set s0 = (src or 'manual').split(':')[0] %}{% if s0 in ('change', 'import', 'comp', 'seed', 'manual') %}<span data-i18n="hrm.comp.src.{{ s0 }}">{{ s0 }}</span>{% else %}<bdi>{{ s0 }}</bdi>{% endif %}{% endmacro %}
 
 {% macro oname(r, base='name') %}{{ r.get(base ~ '_' ~ lang) or r.get(base ~ '_en') or '—' }}{% endmacro %}
@@ -97,8 +97,9 @@ document.addEventListener("DOMContentLoaded", function () {
       <ul class="hf-steps">
         {% for h in panel.history %}
         <li><span>{{ h.at|lt }}</span>
-          <b>{% if h.to_step and h.to_step != 'end' %}<span data-i18n="{{ step_prefix }}{{ h.to_step }}">{{ h.to_step|replace('_', ' ')|capitalize }}</span>{% else %}<span data-i18n="hrm.comp.wf.a_{{ h.action|replace(' (delegate)', '')|replace(':', '_') }}">{{ h.action }}</span>{% endif %}</b>
-          <span class="muted"><bdi>{{ h.actor or '' }}</bdi></span>{% if h.reason %}<span><bdi>“{{ wfr(h.action, h.reason) }}”</bdi></span>{% endif %}</li>
+          {% set st = h.to_step if h.action == 'enter' else (h.from_step if not h.action.startswith('end:') else None) %}
+          <b>{% if h.action != 'enter' %}{{ wfa(h.action) }}{% endif %}{% if st %}{% if h.action != 'enter' %} · {% endif %}<span data-i18n="{{ step_prefix }}{{ st }}">{{ st|replace('_', ' ')|capitalize }}</span>{% endif %}</b>
+          <span class="muted"><bdi>{{ h.actor or '' }}</bdi></span>{% set why = wfr(h.action, h.reason, '“', '”') %}{% if why %}<span><bdi>{{ why }}</bdi></span>{% endif %}</li>
         {% endfor %}
       </ul>
     </details>

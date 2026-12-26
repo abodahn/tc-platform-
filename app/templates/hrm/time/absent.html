@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Absent in a row{% endblock %}
+{% set back_parent = url_for('hrm_time.console') if can('hrm_time_view') else url_for('hrm_er.queue') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-abs') }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.time.abs.title">Absent in a row</h1>
+  <div class="sub" data-i18n="hrm.time.abs.sub">Working days missed since the last day each person came. Rest days, holidays, approved leave and accepted absences are not counted. People whose last absence is older than 31 days are not listed.</div>
+</div></div>
+
+<form class="panel" method="get" action="{{ url_for('hrm_time.absent_in_row') }}"><div class="panel-pad forms">
+  <div class="field"><label for="f-m" data-i18n="hrm.time.abs.min">At least (days)</label><input id="f-m" type="number" name="min" min="1" max="365" value="{{ least }}"></div>
+  <div class="field"><button class="btn btn-ghost" data-i18n="hrm.time.show">Show</button></div>
+</div></form>
+{% if not warn and not final %}<p class="muted-s mt-4" data-i18n="hrm.time.abs.no_rule">The days after which a warning letter is due are not set yet: Legal gives them, HR enters them in Time &amp; leave options.</p>{% endif %}
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.abs.title">Absent in a row</h3><span class="badge-count">{{ rows|length }}</span></div>
+  {% if rows %}{{ lv_bar('hrt-abs', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl" data-lv-key="hrt-abs">
+      <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.department">Department</th>
+        <th data-i18n="hrm.time.abs.first">First day</th><th data-i18n="hrm.time.abs.last">Last day absent</th><th data-i18n="hrm.time.col.days">Days</th><th data-i18n="hrm.pay.c.action">Action</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+      <tr><td data-lv-primary>{{ r.employee_code }} · {{ r.employee_name }}</td><td>{{ r.department or '—' }}</td>
+        <td>{{ r.first_day }}</td><td>{{ r.last_day }}</td>
+        <td><b>{{ r.n }}</b>{% if final and r.n >= final %} <span class="tag t-absent" data-i18n="hrm.time.abs.final">Final warning due</span>{% elif warn and r.n >= warn %} <span class="tag t-late" data-i18n="hrm.time.abs.warn">First warning due</span>{% endif %}</td>
+        <td>{% if can_case %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_er.case_new', employee_id=r.id) }}" data-i18n="hrm.er.new">Open a case</a>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.time.abs.none">Nobody is absent that many days in a row.</div>{% endif %}
+  </div>
+</div>
+</div>
+{% endblock %}

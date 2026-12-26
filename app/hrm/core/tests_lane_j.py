@@ -364,8 +364,7 @@ def s_positions_letters(E, check):
     E.setting("letter_salary_amounts", "yes")
     r = hrm.get(f"/hr/employees/{emp['TJ-2']}/letters/salary.pdf")
     log = E.one("SELECT * FROM hrm_letter_log ORDER BY id DESC LIMIT 1")
-    check("letters: HR with hrm_pay_amounts_view gets the amount (basic until payroll has a gross)",
-          r.status_code == 200 and log["with_amount"] == 1)
+    check("letters: no amount before payroll has a gross", r.status_code == 200 and log["with_amount"] == 0)
     r = E.client("tj.e1").get("/hr/me/salary-letter.pdf")
     log = E.one("SELECT * FROM hrm_letter_log ORDER BY id DESC LIMIT 1")
     check("letters: the self-service salary letter uses the template and is numbered",
@@ -386,6 +385,11 @@ def s_positions_letters(E, check):
               (run_id, emp["TJ-2"], "3450.00", "3100.00"))
     c.commit()
     check("letters: the gross comes from the latest locked payroll run", letters.latest_gross(c, emp["TJ-2"]) == ("3450.00", "2026-10"))
+    E.setting("letter_salary_amounts", "yes")
+    hrm.get(f"/hr/employees/{emp['TJ-2']}/letters/salary.pdf")
+    check("letters: HR with hrm_pay_amounts_view gets the gross",
+          E.one("SELECT * FROM hrm_letter_log ORDER BY id DESC LIMIT 1")["with_amount"] == 1)
+    E.setting("letter_salary_amounts", "")
     check("letters: a file in nobody's scope / own file is refused",
           E.client("tj.e2").get(f"/hr/employees/{emp['TJ-1']}/letters/employment.pdf").status_code == 403)
     html = adm.get("/hr/settings/letters?code=salary").get_data(as_text=True)
@@ -449,7 +453,8 @@ def s_settlement_exit(E, check):
     check("settlement: 21 days accrued, leaving 15 Feb -> 21 x 46/365 days, not 21",
           ST.payable_leave_days(c, pr, feb.isoformat()) == E.k.days(Decimal(21) * 46 / ydays),
           ST.payable_leave_days(c, pr, feb.isoformat()))
-    # the loan recovered in the settlement is posted at completion, never deducted twice
+    # the whole loan is recovered in the settlement (a payslip could only take P-LOAN-CAP of the basic) and
+    # posted at completion, so the exit month's run finds nothing due: never deducted twice
     c.execute("INSERT INTO hrm_advances (employee_id, kind, principal, status, created_at) VALUES (?, 'loan', '3000.00', "
               "'disbursed', '2026-10-01')", (pr,))
     aid = E.one("SELECT id FROM hrm_advances WHERE employee_id=?", (pr,))["id"]
@@ -458,14 +463,14 @@ def s_settlement_exit(E, check):
     c.execute("INSERT INTO hrm_advance_installments (advance_id, period, amount) VALUES (?, ?, '500.00')", (aid, lwd[:7]))
     c.commit()
     rec = ST.advance_recovery(c, pr, lwd)
-    check("settlement: the exit month's installment is left to the payroll run (2500 here, not 3000)",
-          rec == [(aid, Decimal("2500.00"))], rec)
+    check("settlement: the whole balance is recovered, the exit month's installment included (3000)",
+          rec == [(aid, Decimal("3000.00"))], rec)
     X.complete(c, {"id": 9999, "employee_id": pr, "lwd": lwd, "reference": "EX-TEST", "settlement_json": None},
                E.U("tj.hrm"))
     c.commit()
     from app.hrm.payroll.advances import due_for_period, outstanding
-    check("settlement: completion posts the recovery -> only the run's 500 is still due",
-          outstanding(c, aid) == Decimal("500.00") and due_for_period(c, lwd[:7]).get(pr, {}).get("installment") == Decimal("500.00"),
+    check("settlement: completion posts the recovery -> nothing is left for the run",
+          outstanding(c, aid) == 0 and pr not in due_for_period(c, lwd[:7]),
           (outstanding(c, aid), due_for_period(c, lwd[:7]).get(pr)))
     check("settlement: the module self-check holds", ST.gratuity_months(Decimal("7"), ST.parse_bands("0:0.5;5:1")) == Decimal("4.5"))
 
@@ -521,7 +526,7 @@ def s_settlement_exit(E, check):
     check("survey: one per exit", E.one("SELECT COUNT(*) AS n FROM hrm_exit_surveys WHERE exit_id=?", (xid,))["n"] == 1)
     check("survey: the manager never sees the answers", "Demo comment J" not in mgr.get(f"/hr/exits/{xid}").get_data(as_text=True))
     check("survey: HR with sensitive view sees them on the exit", "Demo comment J" in pers.get(f"/hr/exits/{xid}").get_data(as_text=True))
-    check("survey: insights are suppressed below 3", XE.survey_insights()["suppressed"])
+    check("survey: insights are suppressed below 3", XE.survey_insights(E.U("tj.pers"))["suppressed"])
     # rehire flag
     r = mgr.post(f"/hr/exits/{xid}/rehire", data={"_csrf": "tok", "rehire_status": "blacklisted", "note": "x"})
     check("rehire: only HR (exit manage) sets it", r.status_code == 403 and not E.one("SELECT rehire_status FROM hrm_exits WHERE id=?",
@@ -587,6 +592,8 @@ def s_wiring_j(E, check):
     c.commit()
     E.uid["tj.hrm2"] = E.one("SELECT id FROM users WHERE username='tj.hrm2'")["id"]
     E.client("tj.hrm2").post("/hr/settings/lifecycle", data=form)
+    check("the approvals tile only for whoever may open the page", '"/hr/approvals"' in E.client("tj.hrm").get("/hr/me").get_data(as_text=True)
+          and '"/hr/approvals"' not in E.client("tj.plain").get("/hr/me").get_data(as_text=True))
     st = E.wf._settings()
     check("rules: a second HR manager confirms, named", st["p25_rules_status"] == "confirmed"
           and "tj.hrm2" in st["p25_rules_confirmed_by"], st.get("p25_rules_status"))

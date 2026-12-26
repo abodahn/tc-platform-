@@ -69,7 +69,7 @@ def search_items(conn, q="", category="", active="1", limit=60, offset=0):
         + sql_where +
         " ORDER BY CASE WHEN code LIKE ? THEN 0 ELSE 1 END, code "
         "LIMIT ? OFFSET ?",
-        args + [((q + "%") if q else "\x00"), int(limit), int(offset)]).fetchall()
+        args + [((q + "%") if q else ""), int(limit), int(offset)]).fetchall()
     return [dict(r) for r in rows], int(total)
 
 

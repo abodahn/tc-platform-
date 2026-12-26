@@ -4,6 +4,7 @@ Money and day counts are Decimal strings (TEXT), as in app/hrm/contracts.py.
 Every table has id INTEGER PRIMARY KEY (nothing for db._NO_ID_TABLES).
 """
 import json
+import logging
 
 from .constants import RULE_SEED
 
@@ -68,6 +69,16 @@ CREATE TABLE IF NOT EXISTS hrm_pay_run_emps (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_payre ON hrm_pay_run_emps(run_id, employee_id);
 
+-- A payment that came back (bank return, cash not collected): what was sent, where, and the return
+-- reference. The amount is open again until repaid_at. One row per payment that came back.
+CREATE TABLE IF NOT EXISTS hrm_pay_returns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL, employee_id INTEGER NOT NULL, amount TEXT, paid_at TEXT NOT NULL,
+    pay_channel TEXT, pay_bank_code TEXT, pay_account_enc TEXT, pay_nid_enc TEXT,
+    reference TEXT, created_by TEXT, created_at TEXT, repaid_at TEXT, repaid_by TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_payret ON hrm_pay_returns(run_id, employee_id, paid_at);
+
 CREATE TABLE IF NOT EXISTS hrm_pay_lines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
@@ -81,7 +92,7 @@ CREATE TABLE IF NOT EXISTS hrm_pay_adjustments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_id INTEGER NOT NULL, target_period TEXT NOT NULL, origin_period TEXT,
     code TEXT, label TEXT, category TEXT, amount TEXT, reason TEXT, evidence TEXT,
-    status TEXT DEFAULT 'pending',           -- pending / approved / rejected / applied
+    status TEXT DEFAULT 'pending',           -- pending / approved / rejected / applied / void
     maker TEXT, checker TEXT, decided_at TEXT, decision_reason TEXT, run_id INTEGER,
     created_at TEXT
 );
@@ -123,7 +134,7 @@ CREATE TABLE IF NOT EXISTS hrm_penalty_ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_id INTEGER NOT NULL, period TEXT NOT NULL,
     kind TEXT,                               -- manual / executed / carried
-    days TEXT, reason TEXT, status TEXT DEFAULT 'approved',  -- manual: pending / approved / rejected
+    days TEXT, reason TEXT, status TEXT DEFAULT 'approved',  -- manual: pending / approved / rejected / void
     run_id INTEGER, maker TEXT, checker TEXT, created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_hrm_pen ON hrm_penalty_ledger(employee_id, period);
@@ -145,7 +156,15 @@ def seed_rules(conn, now):
 
 # Additive columns on tables above (ALTER ADD COLUMN once; existing rows keep NULL).
 COLUMNS = (("hrm_pay_periods", "budget_set_by", "TEXT"), ("hrm_pay_periods", "budget_set_at", "TEXT"),
-           ("hrm_payslips", "snapshot_json", "TEXT"))
+           ("hrm_payslips", "snapshot_json", "TEXT"),
+           # where the money goes, copied at lock ('' = no destination then; NULL = locked before this
+           # column existed) and when it left; paid_at NULL after the disbursement = still held
+           ("hrm_pay_run_emps", "pay_channel", "TEXT"), ("hrm_pay_run_emps", "pay_bank_code", "TEXT"),
+           ("hrm_pay_run_emps", "pay_account_enc", "TEXT"), ("hrm_pay_run_emps", "pay_nid_enc", "TEXT"),
+           ("hrm_pay_run_emps", "paid_at", "TEXT"),
+           # a manual penalty names its employee-relations case or its document
+           ("hrm_penalty_ledger", "doc_ref", "TEXT"), ("hrm_penalty_ledger", "decided_at", "TEXT"),
+           ("hrm_penalty_ledger", "decision_reason", "TEXT"))
 
 
 def _add_columns(conn):
@@ -164,6 +183,22 @@ def create_and_seed(conn):
     conn.executescript(SCHEMA)
     conn.commit()
     _add_columns(conn)
+    # a run paid before the paid_at column existed paid everybody at once (pay_channel stays NULL there; a
+    # held or returned amount has one)
+    conn.execute("UPDATE hrm_pay_run_emps SET paid_at=(SELECT COALESCE(r.disbursed_at, r.paid_at) FROM hrm_pay_runs r "
+                 "WHERE r.id=hrm_pay_run_emps.run_id) WHERE paid_at IS NULL AND pay_channel IS NULL AND run_id IN "
+                 "(SELECT id FROM hrm_pay_runs WHERE status IN ('disbursed','paid'))")
+    conn.commit()
+    try:            # one live run per month, whoever clicks twice
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_payrun_live ON hrm_pay_runs(period) "
+                     "WHERE status<>'cancelled'")
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        dup = [r["period"] for r in conn.execute("SELECT period FROM hrm_pay_runs WHERE status<>'cancelled' "
+                                                 "GROUP BY period HAVING COUNT(*)>1 ORDER BY period").fetchall()]
+        logging.getLogger(__name__).warning("payroll: the database lock against two runs for one month is NOT in place; "
+                                            "months with two live runs: %s (%s)", ", ".join(dup) or "none", e)
     try:
         seed_rules(conn, utcnow())
     except Exception:

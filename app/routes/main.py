@@ -235,12 +235,15 @@ def inject_globals():
     chat_on = bool(user) and _chat_ok(user)
     from app.navigation import HR_SIDEBAR
     from app.hrm.desks import desk_context, DESK_OF
+    from app.hrm.home import translator
     return {
         "cu": user,
         "cu_role_label": role_label(user["role"]) if user else "",
         "nav": visible_nav,
         # HR desks: the sidebar shows only HR_SIDEBAR; `active` is a render kwarg, so these are callables
         "nav_keep": HR_SIDEBAR,
+        # the menu's names in the reader's language: app.js would show the raw keys until its file has loaded
+        "nav_t": translator((user or {}).get("lang_pref") or "en"),
         "hr_desk": lambda active: desk_context(active, visible_nav),
         "hr_desk_key": lambda active: DESK_OF.get(active, (None,))[0] if isinstance(active, str) else None,
         "notifications": notifs,
@@ -1462,9 +1465,9 @@ def search():
         # --- records from the newer modules -------------------------------
         # Each block is guarded: a deployment whose migrations have not created a
         # module's tables yet must never break the platform search box.
-        def _scan(sql, hay, make):
+        def _scan(sql, hay, make, args=()):
             try:
-                rows = conn.execute(sql).fetchall()
+                rows = conn.execute(sql, args).fetchall()
             except Exception:
                 return
             for r in rows:
@@ -1505,12 +1508,14 @@ def search():
                 conn.rollback()
         # --- lane B: time & leave requests and shifts ---
         if user_has_permission(user, "hrm_time_view"):
+            from app.hrm.core.services import dept_scope_sql
+            scope, scope_args = dept_scope_sql(user)
             _scan("SELECT r.id, r.ref, r.kind, r.status, e.employee_code, e.employee_name FROM hrm_time_requests r "
-                  "JOIN prob_employees e ON e.id = r.employee_id ORDER BY r.id DESC LIMIT 300",
+                  f"JOIN prob_employees e ON e.id = r.employee_id WHERE {scope} ORDER BY r.id DESC LIMIT 300",
                   lambda r: f"{r['ref']} {r['employee_code'] or ''} {r['employee_name'] or ''}",
                   lambda r: {"type": "time request", "name": f"{r['ref']} · {r['employee_name'] or ''}",
                              "sub": f"{r['kind']} · {r['status']}",
-                             "url": url_for("hrm_time.request_detail", rid=r["id"])})
+                             "url": url_for("hrm_time.request_detail", rid=r["id"])}, scope_args)
             _scan("SELECT id, code, name_en, start_time, end_time FROM hrm_shifts ORDER BY code LIMIT 100",
                   lambda r: f"{r['code']} {r['name_en']}",
                   lambda r: {"type": "shift", "name": f"{r['code']} · {r['name_en']}",
@@ -1524,11 +1529,13 @@ def search():
                   lambda r: f"payroll {r['period']} {r['status']}",
                   lambda r: {"type": "payroll", "name": f"Payroll {r['period']} v{r['version']}",
                              "sub": r["status"], "url": url_for("hrm_pay.run_view", run_id=r["id"])})
+            from app.hrm.payroll import scope_j as _payscope
+            _ps, _pargs = _payscope.sql(conn, user)          # the department / pay-group limit of the advances page
             _scan("SELECT a.id,a.ref,a.status,p.employee_code,p.employee_name FROM hrm_advances a "
-                  "JOIN prob_employees p ON p.id=a.employee_id ORDER BY a.id DESC LIMIT 300",
+                  f"JOIN prob_employees p ON p.id=a.employee_id WHERE 1=1{_ps} ORDER BY a.id DESC LIMIT 300",
                   lambda r: f"{r['ref']} {r['employee_code']} {r['employee_name'] or ''}",
                   lambda r: {"type": "advance", "name": f"{r['ref']} · {r['employee_name'] or ''}",
-                             "sub": r["status"], "url": url_for("hrm_pay.advance_view", adv_id=r["id"])})
+                             "sub": r["status"], "url": url_for("hrm_pay.advance_view", adv_id=r["id"])}, _pargs)
         # --- end lane C ---
         # ---- HR lane D: candidates (never the national ID), requisitions, vacancies, onboarding plans ----
         if user_has_permission(user, "hrm_recruit_view"):
@@ -1545,11 +1552,13 @@ def search():
                   lambda r: {"type": "vacancy", "name": f"{r['ref']} · {r['title_en']}", "sub": "Vacancy",
                              "url": url_for("hrm_recruit.vacancy", vid=r["id"])})
         if user_has_permission(user, "hrm_onboard_view"):
+            from app.hrm.core.services import dept_scope_sql
+            _os, _oargs = dept_scope_sql(user, "e")
             _scan("SELECT p.id,p.ref,e.employee_name,e.employee_code FROM hrm_onb_plans p JOIN prob_employees e "
-                  "ON e.id=p.employee_id ORDER BY p.id DESC LIMIT 300",
+                  f"ON e.id=p.employee_id WHERE {_os} ORDER BY p.id DESC LIMIT 300",
                   lambda r: f"{r['ref']} {r['employee_name']} {r['employee_code']}",
                   lambda r: {"type": "onboarding", "name": f"{r['ref']} · {r['employee_name']}", "sub": "Onboarding plan",
-                             "url": url_for("hrm_onboard.plan", pid=r["id"])})
+                             "url": url_for("hrm_onboard.plan", pid=r["id"])}, _oargs)
         # ---- end lane D ----
         # ---- HR lane J: positions, issued letters, IT hand-offs, candidate imports, internal vacancies ----
         if not proc_only:
@@ -1837,7 +1846,7 @@ def my_work():
         except Exception:
             pass
 
-    if user_has_permission(user, "prob_view"):
+    if user_has_permission(user, "prob_view") or user.get("hrm_link_verified"):   # a line manager needs no role for it
         try:
             from app.probation import services as prob
             data["prob_pending"] = prob.my_pending(user)[:10]

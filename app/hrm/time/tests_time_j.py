@@ -101,11 +101,13 @@ def section(E, check):
     check("J5 other types keep their own balance", OPT.casual_source(c, "sick") == "sick")
     L.reserve(c, emp["TJ-2"], "annual", Decimal("1"), "2026-11-02", "treq:990001", "test")
     check("J5 revoke/shorten release the balance that was really held",
-          L.held_type(c, 990001, "casual") == "annual" and L.held_type(c, 990002, "casual") == "casual")
+          L.held(c, 990001) == {("annual", 2026): Decimal("1")} and L.held(c, 990002) == {})
     c.rollback()
     # the casual band stays the cap while casual is drawn from annual
     from app.hrm.time import requests as RQ
-    yr = EN.today().year
+    nxt = EN.today() + __import__("datetime").timedelta(days=40)
+    nxt = nxt.replace(day=min(nxt.day, 27)) if nxt.month == 12 else nxt      # five days inside one year
+    yr = nxt.year
     c.execute("UPDATE hrm_leave_types SET status='confirmed', active=1, balance_tracked=1, max_days_per_request=NULL "
               "WHERE code IN ('casual','annual')")
     L.entry(c, emp["TJ-4"], "annual", "accrual", Decimal("21"), f"{yr}-01-01", f"accrual:{yr}", "test")
@@ -117,8 +119,6 @@ def section(E, check):
     c.commit()
     check("J5 casual days held on annual are counted against the casual band",
           RQ.drawn_from(c, emp["TJ-4"], "casual", "annual", yr) == Decimal("5"))
-    nxt = EN.today() + __import__("datetime").timedelta(days=40)
-    nxt = nxt if nxt.year == yr else date(yr, 12, 1)
     f = {"kind": "leave", "leave_type": "casual", "from_date": nxt.isoformat(), "to_date": nxt.isoformat(), "reason": "x"}
     v, err = RQ.validate(c, {"id": emp["TJ-4"]}, dict(f, to_date=(nxt + __import__("datetime").timedelta(days=4)).isoformat()))
     check("J5 a casual request past the casual band is refused even with annual left", err == "insufficient_balance", (v, err))

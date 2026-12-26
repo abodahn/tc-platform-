@@ -30,9 +30,9 @@
       <tbody>
       {% for n in history %}
         <tr><td class="mono" style="font-size:11.5px">{{ (n.sent_at or n.created_at)|lt }}</td>
-          <td><span class="pb-badge pb-{{ 'crit' if n.kind=='overdue' else ('warn' if n.kind in ('due','escalation') else 'info') }}">{{ n.kind }}</span></td>
+          <td><span class="pb-badge pb-{{ 'crit' if n.kind=='overdue' else ('warn' if n.kind in ('due','escalation') else 'info') }}" data-i18n="prob.nkind.{{ n.kind }}">{{ n.kind }}</span></td>
           <td>{{ n.target_user }}</td><td class="mono">{{ n.case_no or '—' }}</td>
-          <td>{{ n.title }}</td><td><span class="pb-badge pb-ok">{{ n.status }}</span></td></tr>
+          <td>{{ n.title }}</td><td><span class="pb-badge pb-ok" data-i18n="prob.nstatus.{{ n.status }}">{{ n.status }}</span></td></tr>
       {% else %}<tr><td colspan="6" class="muted" style="text-align:center;padding:22px" data-i18n="prob.empty.reminders">No reminders sent yet. Run a scan to generate due-date reminders.</td></tr>{% endfor %}
       </tbody>
     </table>

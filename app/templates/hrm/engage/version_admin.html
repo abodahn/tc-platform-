@@ -87,6 +87,12 @@
   <div class="eng-filter">
     {% for k in ('all', 'pending', 'overdue', 'done') %}<a class="tag" href="{{ url_for('hrm_engage.version_admin', vid=v.id, acks=None if k == 'all' else k) }}" {{ 'aria-current=page' if which == k }} data-i18n="hrm.eng.pol.f_{{ k }}">{{ k|capitalize }}</a>{% endfor %}
   </div>
+  {% set pick = paper and acks|rejectattr('acknowledged_at')|list|length > 0 %}
+  {% if pick %}<form method="post" id="paper" action="{{ url_for('hrm_engage.version_action', vid=v.id, action='paper') }}" onsubmit="var n=this.querySelectorAll('[name=ack_id]:checked').length;return n>0&amp;&amp;confirm(n+' · '+((window.tcT &amp;&amp; window.tcT('hrm.eng.pol.paper_q')) || 'Record that the ticked people signed the printed policy?'))">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="acks" value="{{ '' if which == 'all' else which }}">
+    <div class="flex gap center wrap" style="margin-bottom:12px">
+      <label class="chk"><input type="checkbox" onchange="var on=this.checked;this.form.querySelectorAll('[name=ack_id]').forEach(function(x){x.checked=on})"><span data-i18n="hrm.eng.pol.paper_all">Tick everybody shown</span></label>
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.eng.pol.paper_btn">Record paper signature for the ticked people</button></div>{% endif %}
   <table class="tbl tbl-stack">
     <thead><tr><th data-i18n="hrm.eng.f.employee">Employee</th><th data-i18n="hrm.eng.f.department">Department</th>
       <th data-i18n="hrm.eng.f.due">Due</th><th data-i18n="hrm.eng.f.acked_at">Acknowledged</th>{% if paper %}<th data-i18n="hrm.eng.pol.paper_col">Signed on paper</th>{% endif %}</tr></thead>
@@ -96,12 +102,11 @@
         <td>{{ a.dept or '—' }}</td>
         <td>{{ a.due_date or '—' }}{% if a.overdue %} {{ eu.st('hrm.eng.st.', 'overdue') }}{% endif %}</td>
         <td>{% if a.acknowledged_at %}{{ a.acknowledged_at|lt(16) }}{% if a.channel == 'paper' %} <span class="eng-st" data-i18n="hrm.eng.pol.on_paper">On paper</span>{% endif %}{% else %}{{ eu.st('hrm.eng.st.', 'pending') }}{% endif %}</td>
-        {% if paper %}<td>{% if not a.acknowledged_at %}<form method="post" action="{{ url_for('hrm_engage.version_action', vid=v.id, action='paper') }}" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('hrm.eng.pol.paper_q')) || 'Record that this person signed the printed policy?')">
-          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="ack_id" value="{{ a.id }}"><input type="hidden" name="acks" value="{{ '' if which == 'all' else which }}">
-          <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.pol.paper_btn">Record paper signature</button></form>{% endif %}</td>{% endif %}</tr>
+        {% if paper %}<td>{% if not a.acknowledged_at %}<label class="chk"><input type="checkbox" name="ack_id" value="{{ a.id }}" aria-label="{{ a.name }}"><span data-i18n="hrm.eng.pol.paper_col">Signed on paper</span></label>{% endif %}</td>{% endif %}</tr>
     {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.eng.f.nothing">Nothing to show.</td></tr>{% endfor %}
     </tbody>
   </table>
+  {% if pick %}</form>{% endif %}
 </div></div>
 {% endif %}
 </div>

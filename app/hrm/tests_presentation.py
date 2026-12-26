@@ -318,6 +318,41 @@ def run():
           'data-navkey="hrm_rec_req"' in html and "nav-quiet" in html)
     check("sidebar: nav.hr prints one band header (Desks)",
           len(re.findall(r'data-i18n="nav\.hr_desks"', html)) == 1 and 'data-i18n="nav.b_workforce"' not in html)
+    # the menu and the desk strip arrive in the reader's language: no raw key while the language file loads
+    for lang, word in (("en", "Employees"), ("ar", "الموظف"), ("tr", "Çalışan")):
+        c = get_db()
+        c.execute("UPDATE users SET lang_pref=? WHERE username='pr.admin'", (lang,))
+        c.commit()
+        c.close()
+        pg = client("pr.admin").get("/hr/employees").get_data(as_text=True)
+        strip, side = pg[pg.find('<nav class="hr-desk"'):], pg[pg.find('<nav class="nav '):]
+        strip, side = strip[:strip.find("</nav>")], side[:side.find("</nav>")]
+        raw = re.findall(r">\s*((?:nav|hrm)\.[\w.]+)\s*<", strip + side)
+        check(f"menu ({lang}): names, not keys", not raw and word in strip and len(side) > 1000, raw[:5])
+    c = get_db()
+    c.execute("UPDATE users SET lang_pref='en' WHERE username='pr.admin'")
+    c.commit()
+    c.close()
+    # every history list prints words: each action the engine logs has a key in the three files
+    with app.test_request_context("/hr/"):
+        wfa = app.jinja_env.get_template("hrm/_wfr.html").module
+        for act in ("start", "enter", "approve", "reject", "skip", "reassign", "assignee_fallback", "cancel_reason",
+                    "end:completed", "end:rejected", "end:cancelled", "comp_edit", "change_edit", "approve (delegate)"):
+            keys = re.findall(r'data-i18n="([^"]+)"', str(wfa.wfa(act)))
+            check(f"history: '{act}' has words in en / ar / tr",
+                  keys and all(hm_.translator(lg)(k) != k and (lg == "en" or hm_.translator(lg)(k) != hm_.translator("en")(k))
+                               for k in keys for lg in ("en", "ar", "tr")), keys)
+        check("history: the engine's own codes are not shown as a reason",
+              not str(wfa.wfr("skip", "above_threshold")).strip() and not str(wfa.wfr("end:completed", "paid")).strip()
+              and "typed" in str(wfa.wfr("reject", "typed")))
+        ev = app.jinja_env.get_template("hrm/recruit/_m.html").module.ev
+        for e_ in ({"kind": "check", "detail": "identity -> passed"}, {"kind": "sent", "detail": "email: skipped"},
+                   {"kind": "email", "detail": "interview_changed: sent"}, {"kind": "shortlist", "detail": "on"},
+                   {"kind": "hr_manager:approve", "detail": None}, {"kind": "submitted", "detail": "MPP check: over_plan"},
+                   {"kind": "decision", "from_stage": "technical_interview", "detail": "reject: typed"}):
+            keys = re.findall(r'data-i18n="([^"]+)"', str(ev(e_)))
+            check(f"history: recruitment row {e_['kind']} uses known keys",
+                  len(keys) >= 2 and all(hm_.translator("tr")(k) != k for k in keys), keys)
     e = empc.get("/hr/")
     eh = e.get_data(as_text=True)
     fe = facts(eh)

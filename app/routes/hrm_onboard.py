@@ -15,6 +15,7 @@ from app.hrm import workflow as wf
 from app.hrm.onboard import services as ob
 from app.hrm.onboard.schema import PHASES
 from app.hrm.recruit import common as c
+from app.probation import services as prob
 
 bp = Blueprint("hrm_onboard", __name__, url_prefix="/hr")
 OV, OM, OA = c.OV, c.OM, c.OA
@@ -28,7 +29,7 @@ def _done(ok, val, ok_msg="hrm.onb.msg.saved"):
     if ok:
         flash(ok_msg, "success")
     else:
-        flash("hrm.onb.err." + str(val), "error")
+        flash(val if str(val).startswith("hrm.") else "hrm.onb.err." + str(val), "error")
 
 
 @bp.route("/onboarding")
@@ -39,9 +40,9 @@ def console():
         return redirect(url_for("hrm_onboard.plans"))
     conn = get_db()
     try:
-        d = ob.console(conn)
+        d = ob.console(conn, user)
         pol = ob.policy(conn)
-        due = ob.induction_due(conn)
+        due = ob.induction_due(conn, user)
     finally:
         conn.close()
     return render_template("hrm/onboard/console.html", d=d, pol=pol, due=due, active="hrm_onb")
@@ -62,7 +63,7 @@ def preboarding():
     st = request.args.get("status") if request.args.get("status") in ob.PREBOARDING_STATUSES else None
     conn = get_db()
     try:
-        rows = ob.preboarding(conn, st)
+        rows = ob.preboarding(conn, st, user)
     finally:
         conn.close()
     return render_template("hrm/onboard/preboarding.html", rows=rows, status=st, statuses=ob.PREBOARDING_STATUSES,
@@ -77,7 +78,7 @@ def plans():
     st = request.args.get("status") if request.args.get("status") in ("active", "completed", "cancelled") else None
     conn = get_db()
     try:
-        rows = ob.list_plans(conn, st, None if c.can(user, OV) else user["id"])
+        rows = ob.list_plans(conn, st, None if c.can(user, OV) else user["id"], user)
     finally:
         conn.close()
     if not rows and not c.can(user, OV) and not st:
@@ -101,12 +102,14 @@ def plan_new():
         _done(ok, val, "hrm.onb.msg.plan_started")
         if ok:
             return redirect(url_for("hrm_onboard.plan", pid=val))
+    from app.hrm.core.services import dept_scope_sql
+    scope, args = dept_scope_sql(user, "e")
     conn = get_db()
     try:
         emps = [dict(r) for r in conn.execute(
             "SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e WHERE COALESCE(e.is_deleted,0)=0 "
             "AND NOT EXISTS (SELECT 1 FROM hrm_onb_plans p WHERE p.employee_id=e.id AND p.status='active') "
-            "ORDER BY e.employee_name LIMIT 3000")]
+            f"AND {scope} ORDER BY e.employee_name LIMIT 3000", args)]
         data = {"emps": emps, "tpls": [t for t in ob.templates(conn) if t["active"]], "users": c.active_users(conn)}
     finally:
         conn.close()
@@ -130,10 +133,16 @@ def plan(pid):
                 "appeals": ob.appeals(conn, pid) if conf or user["id"] == p["employee_user_id"] else [],
                 "surveys": ob.surveys(conn, pid), "inductions": ob.inductions(conn, p["employee_id"]),
                 "it_rows": xj.it_handoffs(conn, plan_id=pid),  # lane J (xj: imported at the end of this module)
-                "users": c.active_users(conn) if (c.can(user, OM) or user["id"] in p["hm_ids"]) else []}
+                "users": c.active_users(conn) if (c.can(user, OM) or c.can(user, OA) or user["id"] in p["hm_ids"]) else []}
     finally:
         conn.close()
     wtasks, _ = c.wf_open_tasks(p["wf_instance_id"])
+    case = prob.get_case_full(p["probation_case_id"]) if p["probation_case_id"] else None
+    data.update(case_says=ob.case_says(p), can_open_case=bool(case) and prob.can_view_case(user, case),
+                may_cancel=ob.can_cancel(user, p) and c.can(user, OM))
+    for t in wtasks:
+        if t["step_key"] == "hm_decision":        # the manager carries out what the probation case decided
+            t["only"] = {"confirm": "approve", "not_confirm": "reject"}.get(data["case_says"], "wait")
     return render_template("hrm/onboard/plan.html", wtasks=wtasks, history=c.wf_history(p["wf_instance_id"]),
                            my_ids={t["id"] for t in wf.pending_for(user)}, phases=PHASES,
                            relations=ob.RELATIONS, respondents=ob.RESPONDENTS, today=c.today().isoformat(),
@@ -261,13 +270,14 @@ def induction():
         else:
             abort(404)
         return redirect(url_for("hrm_onboard.induction"))
+    scope, args = ob._scope(user)
     conn = get_db()
     try:
-        data = {"pol": ob.policy(conn), "series": ob.policy_series(conn), "rows": ob.inductions(conn),
-                "due": ob.induction_due(conn),
+        data = {"pol": ob.policy(conn), "series": ob.policy_series(conn), "rows": ob.inductions(conn, user=user),
+                "due": ob.induction_due(conn, user),
                 "emps": [dict(r) for r in conn.execute(
                     "SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e JOIN hrm_onb_plans p "
-                    "ON p.employee_id=e.id WHERE p.status='active' ORDER BY e.employee_name")]}
+                    f"ON p.employee_id=e.id WHERE p.status='active' AND {scope} ORDER BY e.employee_name", args)]}
     finally:
         conn.close()
     return render_template("hrm/onboard/induction.html", acks=ob.ACKS, today=c.today().isoformat(),
@@ -284,7 +294,7 @@ def probation():
     try:
         ob.remind_day90(conn)
         horizon = (c.today() + c.timedelta(days=ob.DAY90_LEAD)).isoformat()
-        rows = [p for p in ob.list_plans(conn) if p["status"] == "active" and (p["day90_date"] or "9") <= horizon
+        rows = [p for p in ob.list_plans(conn, user=_u()) if p["status"] == "active" and (p["day90_date"] or "9") <= horizon
                 or p["outcome"]]
     finally:
         conn.close()
@@ -395,7 +405,7 @@ def it_handoffs():
         return redirect(url_for("hrm_onboard.plan", pid=pid) if pid else url_for("hrm_onboard.it_handoffs"))
     conn = get_db()
     try:
-        rows = xj.it_handoffs(conn, request.args.get("status") or None)
+        rows = xj.it_handoffs(conn, request.args.get("status") or None, user=_u())
     finally:
         conn.close()
     return render_template("hrm/onboard/it_handoffs.html", rows=rows, status=request.args.get("status") or "",

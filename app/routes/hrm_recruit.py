@@ -31,7 +31,7 @@ def _done(ok, val, ok_msg="hrm.rec.msg.saved"):
     if ok:
         flash(ok_msg, "success")
     else:
-        flash("hrm.rec.err." + str(val), "error")
+        flash(val if str(val).startswith("hrm.") else "hrm.rec.err." + str(val), "error")
 
 
 def _back(default):
@@ -180,6 +180,8 @@ def requisition_new():
         if not rs.can_raise(conn, user):
             abort(403)
         lk = _lookups(conn)
+        hms = rs.hiring_managers(conn) if c.can(user, RM) else []
+        own = c.is_line_manager(conn, user)
     finally:
         conn.close()
     if request.method == "POST":
@@ -195,7 +197,7 @@ def requisition_new():
         replaced = rs.replaceable(conn, _u(), form.get("replaced_employee_id", type=int))
     finally:
         conn.close()
-    return render_template("hrm/recruit/requisition_new.html", form=form, replaced=replaced, budget=rs.BUDGET,
+    return render_template("hrm/recruit/requisition_new.html", form=form, replaced=replaced, budget=rs.BUDGET, hms=hms, own=own,
                            priorities=rs.PRIORITIES, etypes=rs.EMPLOYMENT_TYPES, active="hrm_rec", **lk)
 
 
@@ -561,7 +563,8 @@ def application(aid):
         offers = [dict(r) for r in conn.execute("SELECT * FROM hrm_offers WHERE application_id=? ORDER BY id DESC", (aid,))]
         data = {"a": a, "k": k, "el": rs.eligibility(conn, k), "ivs": ivs, "offers": offers,
                 "timeline": pl.app_timeline(conn, aid), "screening": pl.screening(conn, aid),
-                "pools": rs.pools(conn), "users": c.active_users(conn) if c.can(user, RM) else []}
+                "pools": rs.pools(conn), "users": c.active_users(conn) if c.can(user, RM) else [],
+                "prof": xj.profile(conn, a["candidate_id"], user)}
         tasks, _ = c.wf_open_tasks(a["wf_instance_id"])
     finally:
         conn.close()
@@ -653,9 +656,10 @@ def interview(iid):
             abort(404 if not iv else 403)
         qs = rs.questions(conn)
         users = c.active_users(conn) if c.can(user, RM) else []
+        prof = xj.profile(conn, iv["candidate_id"], user)
     finally:
         conn.close()
-    return render_template("hrm/recruit/interview.html", iv=iv, qs=[q for q in qs if q["active"]], users=users,
+    return render_template("hrm/recruit/interview.html", iv=iv, prof=prof, qs=[q for q in qs if q["active"]], users=users,
                            panelist=pl.is_panelist(iv, user), active="hrm_rec")
 
 
@@ -768,6 +772,7 @@ def offer_post(oid, what):
         "reject": lambda: pl.respond_offer(oid, "rejected", f, user),
         "withdraw": lambda: pl.withdraw_offer(oid, f, user, "withdrawn"),
         "expire": lambda: pl.withdraw_offer(oid, f, user, "expired"),
+        "no_show": lambda: pl.did_not_join(oid, user, f.get("reason")),
         "override": lambda: pl.approve_override(oid, f, user),
         "check": lambda: (pl.check_update(oid, f.get("check_id", type=int), f, user) if f.get("check_id")
                           else pl.check_add(oid, f, user)),
@@ -927,8 +932,7 @@ def candidate_file_upload(cid):
 
 
 @bp.route("/candidates/<int:cid>/files/<int:did>")
-@login_required
-@permission_required(RV)
+@login_required          # doc_file: recruitment, or the hiring manager / panel for the CV and certificates
 def candidate_file(cid, did):
     got = xj.doc_file(cid, did, _u())
     if not got:

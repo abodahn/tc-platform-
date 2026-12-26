@@ -10,17 +10,16 @@ import json
 
 from app.db import get_db
 from app.security import user_has_permission
+from app.timefmt import local
 
 
-def _emp(conn, emp_id, lang):
-    if not emp_id:
-        return None
-    r = conn.execute("SELECT id, employee_code, employee_name, name_ar FROM prob_employees WHERE id=?",
-                     (emp_id,)).fetchone()
-    if not r:
-        return None
-    return {"id": r["id"], "code": r["employee_code"],
-            "name": (r["name_ar"] if lang == "ar" and r["name_ar"] else r["employee_name"])}
+def _emps(conn, ids, lang):
+    """{employee id: {id, code, name}}; one query for the whole list."""
+    ids = sorted({i for i in ids if i})
+    return {r["id"]: {"id": r["id"], "code": r["employee_code"],
+                      "name": (r["name_ar"] if lang == "ar" and r["name_ar"] else r["employee_name"])}
+            for r in conn.execute("SELECT id, employee_code, employee_name, name_ar FROM prob_employees WHERE id IN "
+                                  f"({','.join('?' * len(ids))})", ids).fetchall()} if ids else {}
 
 
 def _one(conn, sql, args):
@@ -87,6 +86,26 @@ def _what(conn, t, ctx, lang, amounts):
         name = (r.get("name_ar") if lang == "ar" and r.get("name_ar") else r.get("full_name")) or ""
         return None, [("hrm.wf.what.application", "Candidate"), (None, name),
                       (None, r.get(f"title_{lang}") or r.get("title_en") or "")], f"/hr/recruit/applications/{sid}"
+    if st == "travel":
+        r = _one(conn, "SELECT * FROM hrm_trv_requests WHERE id=?", (sid,)) or {}
+        parts = [("hrm.wf.what.travel", "Business trip"), (None, r.get("destination") or ""),
+                 (None, f"{r.get('depart_date') or ''} → {r.get('return_date') or ''}")]
+        if amounts and r.get("est_cost"):
+            parts += [("hrm.wf.cost", "cost"), (None, f"{r['est_cost']} EGP")]
+        if amounts and r.get("advance_amount"):
+            parts += [("hrm.wf.advance", "advance"), (None, f"{r['advance_amount']} EGP")]
+        return r.get("employee_id"), parts, f"/hr/travel/{sid}"
+    if pk == "p7a_training":
+        r = _one(conn, "SELECT q.employee_id, q.requested_title, c.title_en, c.title_ar, c.title_tr, c.cost, c.currency, "
+                       "s.starts_at FROM hrm_training_requests q LEFT JOIN hrm_courses c ON c.id=q.course_id "
+                       "LEFT JOIN hrm_course_sessions s ON s.id=q.session_id WHERE q.id=?", (sid,)) or {}
+        parts = [("hrm.wf.what.training", "Training"),
+                 (None, r.get(f"title_{lang}") or r.get("title_en") or r.get("requested_title") or "")]
+        if r.get("starts_at"):
+            parts.append((None, local(r["starts_at"], 10, clt=False)))
+        if amounts and r.get("cost"):
+            parts += [("hrm.wf.cost", "cost"), (None, f"{r['cost']} {r.get('currency') or 'EGP'}")]
+        return r.get("employee_id"), parts, f"/hr/learning/requests/{sid}"
     # subject 'employee'
     if pk == "p21_employee_file":
         return sid, [("hrm.wf.what.new_file", "New employee file")], f"/hr/employees/{sid}"
@@ -102,6 +121,8 @@ def _what(conn, t, ctx, lang, amounts):
             parts.append((None, f"{a['principal']} EGP"))
         if a.get("installments"):
             parts += [(None, f"× {a['installments']}")]
+        if _one(conn, "SELECT 1 AS x FROM hrm_exits WHERE employee_id=? AND status IN ('in_progress','approved')", (sid,)):
+            parts.append(("hrm.pay.adv.exit_open", "Leaving: an end of service is open"))
         return sid, parts, (f"/hr/payroll/advances/{int(ctx['advance_id'])}" if ctx.get("advance_id") else None)
     return (sid if st == "employee" else ctx.get("employee_id")), [], None
 
@@ -123,6 +144,7 @@ def describe(user, tasks, lang="en"):
         ids = sorted({t["instance_id"] for t in tasks})
         defs = {r["id"]: r["definition_json"] for r in conn.execute(
             f"SELECT id, definition_json FROM hrm_wf_instances WHERE id IN ({','.join('?' * len(ids))})", ids)}
+        about = []
         for t in tasks:
             ctx = json.loads(t.get("context_json") or "{}")
             try:
@@ -130,9 +152,13 @@ def describe(user, tasks, lang="en"):
             except Exception:
                 conn.rollback()
                 emp_id, parts, url = ctx.get("employee_id"), [], None
-            t["info"] = {"emp": _emp(conn, emp_id, lang), "parts": [p for p in parts if p[1] or p[0]], "url": url}
+            about.append(emp_id)
+            t["info"] = {"parts": [p for p in parts if p[1] or p[0]], "url": url}
             steps = {s["key"]: s for s in json.loads(defs.get(t["instance_id"]) or "{}").get("steps", ())}
             t["can_reject"] = bool(steps.get(t["step_key"], {}).get("on_reject"))
+        emps = _emps(conn, about, lang)
+        for t, emp_id in zip(tasks, about):
+            t["info"]["emp"] = emps.get(emp_id)
         return tasks
     finally:
         conn.close()

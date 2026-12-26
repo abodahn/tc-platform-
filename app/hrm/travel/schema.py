@@ -50,4 +50,6 @@ CREATE INDEX IF NOT EXISTS ix_hrm_trv_legs_req ON hrm_trv_legs(request_id);
 
 def create_and_seed(conn):
     conn.executescript(SCHEMA)
+    # the trip page used to post the word None back as the claim reference
+    conn.execute("UPDATE hrm_trv_requests SET expense_ref=NULL WHERE expense_ref='None'")
     conn.commit()

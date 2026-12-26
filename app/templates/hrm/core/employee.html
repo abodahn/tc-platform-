@@ -7,7 +7,7 @@
 {% block head %}{{ ui.style() }}{% include "hrm/core/_j_style.html" %}{% endblock %}
 {% block content %}
 {% set TAB_EN = {'personal': 'Personal', 'assignments': 'Assignments', 'contracts': 'Contracts', 'documents': 'Documents',
-                 'statutory': 'SI & labour office', 'bank': 'Bank', 'time': 'Leave & attendance', 'account': 'Account', 'history': 'History',
+                 'statutory': 'SI & labour office', 'bank': 'Bank', 'custody': 'Custody', 'time': 'Leave & attendance', 'account': 'Account', 'history': 'History',
                  'advances': 'Advances & loans', 'cases': 'Cases', 'training': 'Training',
                  'family': 'Family & contacts', 'qualifications': 'Qualifications'} %}
 {% set jnext = request.full_path.rstrip('?') %}
@@ -24,6 +24,17 @@
 <p class="hra-blocked" data-i18n="hrm.core.emp.draft_note">This file is still being opened. It becomes an active employee when the workflow below reaches “File activated”.</p>
 {% endif %}
 
+{% if f.agreed %}
+<div class="hra-blocked flex gap wrap center" style="justify-content:space-between">
+  <span><b data-i18n="hrm.core.cf.agreed">Agreed salary waiting for payroll</b><br>
+    {% if f.show_amounts %}<bdi dir="ltr">{{ f.agreed.basic }}{% if f.agreed.allowances %} + {{ f.agreed.allowances }}{% endif %} {{ f.agreed.currency }}</bdi> · {% endif %}<span data-i18n="hrm.core.asg.from">From</span> <bdi>{{ f.agreed.from }}</bdi> · <bdi dir="ltr">{{ f.agreed.ref }}</bdi></span>
+  {% if f.show_amounts %}
+  <form method="post" action="{{ url_for('hrm_core.confirm_salary', emp_id=emp.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ jnext }}"><button class="btn btn-primary btn-sm" data-i18n="hrm.core.cf.salary_ok">Make it the salary of record</button></form>
+  {% endif %}
+</div>
+{% endif %}
+
 <nav class="hra-tabs" aria-label="Employee file">
   {% for t in tabs %}<a class="btn btn-sm {{ 'btn-primary' if t == tab else 'btn-ghost' }}" href="{{ url_for('hrm_core.employee', emp_id=emp.id, tab=t) }}" data-i18n="hrm.core.tabs.{{ t }}">{{ TAB_EN[t] }}</a>{% endfor %}
 </nav>
@@ -31,6 +42,18 @@
 <div class="mt-4">
 {% if tab == 'personal' %}{% if can_edit %}{{ hj.head(emp, jx, True, jnext) }}{% endif %}{{ sec.personal(f, can_edit) }}
   {% if can_edit and emp.status == 'active' %}{{ hj.letters(emp, jx) }}{% endif %}
+  {% if can_edit and emp.status == 'exited' %}
+  <form method="post" action="{{ url_for('hrm_core.employee_rehire', emp_id=emp.id) }}" class="panel mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="panel-head"><h3 data-i18n="hrm.core.reh.title">Rehire on this file</h3></div>
+    <div class="panel-pad">
+      <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.reh.sub">The same file opens again as a draft with the new hire date and goes through the employee-file steps. The earlier service stays in the history. Not possible when the exit said “do not rehire”.</p>
+      <div class="flex gap wrap center"><label for="rh" data-i18n="hrm.core.reh.date">New hire date</label>
+        <input id="rh" type="date" name="hire_date" required {% if emp.exit_date %}min="{{ emp.exit_date }}"{% endif %} style="flex:0 1 200px">
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.core.reh.go">Rehire</button></div>
+    </div>
+  </form>
+  {% endif %}
 {% elif tab == 'family' %}{{ hj.family(emp, jx, can_edit, False, jnext) }}
 {% elif tab == 'qualifications' %}{{ hj.quals(emp, jx, can_edit, jnext) }}
 {% elif tab == 'assignments' %}{{ sec.assignments(f) }}
@@ -41,9 +64,10 @@
   </div></div>
   {% endif %}
 {% elif tab == 'contracts' %}{{ sec.contracts(f, can_edit) }}
-{% elif tab == 'documents' %}{{ sec.documents(f, can_edit) }}{% if can_edit %}{{ hj.expiry(f, jx, jnext) }}{% endif %}
+{% elif tab == 'custody' %}{{ sec.custody(f, can_edit) }}
+{% elif tab == 'documents' %}{{ sec.documents(f, can_edit, types=doc_types) }}{% if can_edit %}{{ hj.expiry(f, jx, jnext) }}{% endif %}
 {% elif tab == 'statutory' %}{{ sec.statutory(f, can_edit) }}
-{% elif tab == 'bank' %}{{ sec.bank(f, can_edit) }}
+{% elif tab == 'bank' %}{{ sec.bank(f, can_edit, may_pay, jnext) }}
 {% elif tab == 'time' %}{{ sec.time(f) }}
 {% elif tab == 'history' %}{{ sec.history(f) }}
   {% if exits %}

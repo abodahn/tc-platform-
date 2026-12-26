@@ -2308,6 +2308,8 @@ html.in-call, html.in-call body { overflow: hidden; }
 @media (max-width: 440px) { .topbar:has(.chat-top) .call-top { display: none; } }
 @media (max-width: 480px) { .topbar:has(.navback) .call-top { display: none; } }
 .badge-count[hidden] { display: none; }
+/* on a page a count stands beside its title; only the top bar hangs it off a corner */
+.content .panel-head .badge-count, .content td .badge-count { position: static; display: inline-block; min-width: 24px; height: 24px; line-height: 20px; box-shadow: none; }
 
 /* picker / share sheet extras (the sheet reuses the call picker .cp-* parts) */
 .chat-pick-title, .chat-pick-note { display: block; width: 100%; margin-top: 12px; border-radius: var(--r-md);
@@ -2595,6 +2597,10 @@ body:has(.chat-thread) .gm-launch { display: none; }
 .hr-tabs a[aria-current="page"], .pay-tabs a[aria-current="page"], .hrm-tabs a[aria-current="page"], .hre-tabs a[aria-current="page"],
 .hf-tabs a[aria-current="page"], .hrm-tabs a.on, .hre-tabs a.on { color: var(--ink); border-bottom-color: var(--tc-red); background: none; }
 .hr-desk .hr-tabs { margin: 0; }
+/* a button stretched to the full width keeps its text in the middle */
+:where(.content:has(.hr-desk)) .btn { justify-content: center; }
+/* stacked rows lying straight in a panel (no .panel-pad) keep clear of its edge */
+@media (max-width: 767.98px) { .content:has(.hr-desk) :is(.panel, .panel > .tbl-hint) > table.tbl-stack tr { padding-inline: 16px; } }
 /* a long tab bar fades at its end edge so it reads as "more this way"; the end padding lets the last tab scroll clear */
 .hr-tabs, .pay-tabs, .hrm-tabs, .hre-tabs, .hf-tabs { padding-inline-end: 28px;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }

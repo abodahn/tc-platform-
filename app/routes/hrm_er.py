@@ -37,7 +37,9 @@ def _back(cid):
 @permission_required(*E.VIEW)
 def queue():
     user = current_user()
-    return render_template("hrm/er/queue.html", q=E.queue(user, lang(user)), active="hrm_er_queue")
+    from app.hrm.time.requests import absent_count
+    return render_template("hrm/er/queue.html", q=E.queue(user, lang(user)), active="hrm_er_queue",
+                           absent_n=absent_count(user) if E.can_manage(user) else 0)
 
 
 @bp.route("/er/cases")
@@ -91,7 +93,7 @@ def case(cid):
             hist += wf.history(inst)
     return render_template("hrm/er/case.html", d=d, c=d["c"], history=hist, stages=E.STAGES,
                            responses=E.RESPONSE_KINDS, acks=E.ACK_KINDS, evidence_kinds=E.EVIDENCE_KINDS,
-                           day_outcomes=E.DAY_OUTCOMES, appeal_outcomes=E.APPEAL_OUTCOMES, active="hrm_er_cases")
+                           day_outcomes=E.DAY_OUTCOMES, can_settings=user_has_permission(user, "hrm_core_manage"), today=S.today().isoformat(), appeal_outcomes=E.APPEAL_OUTCOMES, active="hrm_er_cases")
 
 
 @bp.route("/er/cases/<int:cid>/assign", methods=["POST"])
@@ -114,8 +116,20 @@ def case_note(cid):
 @login_required
 @permission_required("hrm_er_manage")
 def case_evidence(cid):
-    _done(E.add_evidence(current_user(), cid, request.form))
+    _done(E.add_evidence(current_user(), cid, request.form, request.files.get("file")))
     return _back(cid)
+
+
+@bp.route("/er/cases/<int:cid>/evidence/<int:eid>/file")
+@login_required
+@permission_required(*E.VIEW)
+def case_evidence_file(cid, eid):
+    got = E.evidence_file(current_user(), cid, eid)
+    if not got:
+        abort(404)
+    from app.services.file_view import file_response
+    name, mime, raw = got
+    return file_response(raw, mime, name)
 
 
 @bp.route("/er/cases/<int:cid>/step", methods=["POST"])
@@ -251,6 +265,26 @@ def my_cases():
             return redirect(url_for("hrm_er.my_case", cid=cid))
         flash(err, "error")
     return render_template("hrm/er/my_cases.html", rows=rows, form=request.form, active="hrm_me_cases")
+
+
+@bp.route("/team/<int:emp_id>/violation", methods=["GET", "POST"])     # from /hr/team; the case itself stays with ER
+@login_required
+@permission_required("hrm_self")
+def report_violation(emp_id):
+    user = current_user()
+    conn = get_db()
+    try:
+        emp = E.direct_report(conn, user, emp_id)
+    finally:
+        conn.close()
+    if not emp:
+        abort(404)
+    if request.method == "POST":
+        err = E.report_violation(user, emp_id, request.form)
+        _done(err, "hrm.er.msg.violation")
+        if not err:
+            return redirect(url_for("hrm_core.team"))
+    return render_template("hrm/er/violation.html", emp=emp, form=request.form, active="hrm_me")
 
 
 def _mine(cid):

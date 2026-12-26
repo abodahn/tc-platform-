@@ -11,9 +11,11 @@ hrm_pay_amounts_view; the employee always sees their own.
 from datetime import date
 
 from app.db import get_db, utcnow
+from app.hrm import contracts as k
+from app.hrm.dbx import bulk_insert
 
-from app.hrm.comp.common import (Err, audit, bell, can, employee, holders, int_in, iso_date, level, money_in, my_emp, run,
-                                 scope_clause, today, username_of_employee)
+from app.hrm.comp.common import (Err, audit, bell, bell_many, can, employee, holders, int_in, iso_date, level, money_in, my_emp, run,
+                                 scope_clause, today, username_of_employee, usernames_of)
 
 PLAN_TYPES = ("medical", "life", "transport", "meal", "housing", "other")
 STATUSES = ("pending", "enrolled", "waived", "terminated")
@@ -112,12 +114,24 @@ def eligibility(conn, plan, emp_id, on=None):
     e = conn.execute("SELECT * FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0", (emp_id,)).fetchone()
     if not e:
         return "hrm.ben.err.not_found"
-    e = dict(e)
+    return _why_not(plan, dict(e), on, _last_days(conn).get(emp_id))
+
+
+def _last_days(conn):
+    """{employee_id: last working day} of the exits still open: the days payroll stops at."""
+    from app.hrm.payroll.runs import _open_exits
+    return _open_exits(conn)
+
+
+def _why_not(plan, e, on=None, last_day=None):
+    """eligibility() for one prob_employees row already read."""
     if not plan["active"]:
         return "hrm.ben.elig.inactive"
     if (e.get("employment_status") or ("active" if e.get("active", 1) else "exited")) != "active":
         return "hrm.ben.elig.not_active"
     on = on or today()
+    if last_day and on > last_day:
+        return "hrm.ben.elig.leaving"
     if plan.get("effective_from") and on < plan["effective_from"]:
         return "hrm.ben.elig.not_yet"
     if plan.get("min_service_months"):
@@ -132,6 +146,11 @@ def eligibility(conn, plan, emp_id, on=None):
         if str(e.get("grade_id") or "") not in plan["grade_ids"].split(","):
             return "hrm.ben.elig.grade"
     return None
+
+
+def _lock_plan(conn, plan_id):
+    """One enrolment run per plan at a time: a double click or a second officer waits here, then sees who is in."""
+    conn.execute("UPDATE hrm_ben_plans SET updated_at=updated_at WHERE id=?", (plan_id,))
 
 
 def _dup(conn, emp_id, plan_id):
@@ -160,6 +179,7 @@ def enrol(user, form):
         why = eligibility(conn, plan, emp_id, start)
         if why:
             raise Err(why)
+        _lock_plan(conn, plan["id"])
         if _dup(conn, emp_id, plan["id"]):
             raise Err("hrm.ben.err.duplicate_enrol")
 
@@ -180,6 +200,59 @@ def enrol(user, form):
     return run(go)
 
 
+def enrol_many(user, form, apply=False):
+    """One plan for a department (dept_id) or everybody in the user's scope (dept_id 'all'), at the plan's own
+    contributions and by the same rules as enrol(). Without `apply` it only counts. -> {"plan", "start",
+    "ok": how many (would be) enrolled, "refused": {reason key: [employee codes]}}."""
+    def go(conn):
+        if not can(user, "hrm_ben_manage"):
+            raise Err("hrm.ben.err.forbidden")
+        plan = _plan(conn, int_in(form.get("plan_id")))
+        if not plan:
+            raise Err("hrm.ben.err.not_found")
+        start = iso_date(form.get("start_date"), required=True, code="hrm.ben.err.date")
+        sql, params = scope_clause(user, "e")
+        if form.get("dept_id") != "all":
+            dept = int_in(form.get("dept_id"))
+            if not dept:
+                raise Err("hrm.ben.err.dept")
+            sql, params = sql + " AND e.dept_id=?", params + [dept]
+        if apply:
+            _lock_plan(conn, plan["id"])
+        me = my_emp(conn, user)
+        held = {r["employee_id"] for r in conn.execute("SELECT employee_id FROM hrm_ben_enrolments WHERE plan_id=? "
+                                                       "AND status IN ('pending','enrolled')", (plan["id"],)).fetchall()}
+        ok, refused, last_days = [], {}, _last_days(conn)
+        for r in conn.execute(
+                "SELECT e.* FROM prob_employees e WHERE COALESCE(e.is_deleted,0)=0 AND (e.employment_status='active' OR "
+                f"(e.employment_status IS NULL AND COALESCE(e.active,1)=1)) AND {sql} ORDER BY e.employee_code",
+                params).fetchall():
+            why = ("hrm.ben.err.self" if r["id"] == me else "hrm.ben.err.duplicate_enrol" if r["id"] in held
+                   else _why_not(plan, dict(r), start, last_days.get(r["id"])))
+            if why:
+                refused.setdefault(why, []).append(r["employee_code"])
+            else:
+                ok.append(r["id"])
+        if apply and not ok:
+            raise Err("hrm.ben.err.nobody")
+        if apply:
+            now, note = utcnow(), (form.get("note") or "").strip()[:300] or None
+            new = bulk_insert(conn, "hrm_ben_enrolments",
+                              ("plan_id", "employee_id", "status", "start_date", "employee_contribution",
+                               "employer_contribution", "note", "created_by", "created_at", "updated_at"),
+                              [(plan["id"], e, "enrolled", start, plan["employee_contribution"],
+                                plan["employer_contribution"], note, user["username"], now, now) for e in ok],
+                              "RETURNING id, employee_id")
+            names = usernames_of(conn, ok)
+            bell_many(conn, [(names[r["employee_id"]], f"hrm:ben:enrolled:{r['id']}", "Benefit enrolment",
+                              f"You are enrolled in {plan['name_en']} from {start}", "/hr/me/benefits")
+                             for r in new if r["employee_id"] in names])
+            audit(conn, user, "hrm_ben_enrol_many", f"{plan['code']} from {start}, department {form.get('dept_id')}: "
+                  f"{len(ok)} enrolled, {sum(map(len, refused.values()))} refused")
+        return {"plan": plan, "start": start, "ok": len(ok), "refused": refused}
+    return run(go)
+
+
 def request_enrolment(user, plan_id, note=""):
     """The employee asks to join an eligible plan: a pending enrolment HR confirms."""
     def go(conn):
@@ -192,6 +265,7 @@ def request_enrolment(user, plan_id, note=""):
         why = eligibility(conn, plan, me)
         if why:
             raise Err(why)
+        _lock_plan(conn, plan_id)
         if _dup(conn, me, plan_id):
             raise Err("hrm.ben.err.duplicate_enrol")
         now = utcnow()
@@ -205,6 +279,25 @@ def request_enrolment(user, plan_id, note=""):
         audit(conn, user, "hrm_ben_request", f"plan {plan['code']}")
         return eid
     return run(go)
+
+
+def monthly_deductions(conn, period):
+    """Payroll: {employee_id: [(plan code, label, Decimal amount)]}, the employee's monthly share of every
+    confirmed enrolment in force on any day of `period` ('YYYY-MM'); one that ended counts to its last month.
+    One share per plan: when a plan was ended and started again in the month, the latest enrolment counts."""
+    last = {}
+    for r in conn.execute(
+            "SELECT n.employee_id, p.code, p.name_en, n.employee_contribution FROM hrm_ben_enrolments n "
+            "JOIN hrm_ben_plans p ON p.id=n.plan_id WHERE n.status IN ('enrolled','terminated') "
+            "AND COALESCE(n.start_date,'')<=? "
+            "AND (n.end_date IS NULL OR n.end_date>=?) ORDER BY n.employee_id, p.code, n.start_date, n.id",
+            (period + "-31", period + "-01")).fetchall():
+        last[r["employee_id"], r["code"]] = (r["code"], r["name_en"], k.money(r["employee_contribution"] or "0"))
+    out = {}
+    for (emp, _code), share in last.items():
+        if share[2] > 0:
+            out.setdefault(emp, []).append(share)
+    return out
 
 
 def _enr(conn, eid):
@@ -297,14 +390,14 @@ def remove_dependent(user, eid, dep_id):
 
 
 _ENR_SQL = ("SELECT n.*, p.code AS plan_code, p.name_en AS plan_en, p.name_ar AS plan_ar, p.name_tr AS plan_tr, "
-            "p.plan_type, p.max_dependents, e.employee_code, e.employee_name, e.name_ar AS emp_ar, "
+            "p.plan_type, p.provider, p.max_dependents, e.employee_code, e.employee_name, e.name_ar AS emp_ar, "
             "(SELECT COUNT(*) FROM hrm_ben_dependents d WHERE d.enrolment_id=n.id) AS n_dep "
             "FROM hrm_ben_enrolments n JOIN hrm_ben_plans p ON p.id=n.plan_id "
             "JOIN prob_employees e ON e.id=n.employee_id ")
 
 
-def enrolments(user, f):
-    """HR list (department scope). f: status, plan_id, q."""
+def enrolments(user, f, limit=None):
+    """HR list (department scope), newest first. f: status, plan_id, q."""
     conn = get_db()
     try:
         sql, params = scope_clause(user, "e")
@@ -318,7 +411,41 @@ def enrolments(user, f):
         if f.get("q"):
             q += " AND (LOWER(e.employee_code) LIKE ? OR LOWER(e.employee_name) LIKE ?)"
             args += [f"%{f['q'].lower()}%"] * 2
-        return [dict(r) for r in conn.execute(q + " ORDER BY n.id DESC LIMIT 300", args).fetchall()]
+        return [dict(r) for r in conn.execute(q + " ORDER BY n.id DESC" + (f" LIMIT {int(limit)}" if limit else ""),
+                                              args).fetchall()]
+    finally:
+        conn.close()
+
+
+def export_rows(user, f):
+    """The insurer's list: every enrolment the filters select, with its start and end (the route gates
+    hrm_data_export). Contributions only for who may see pay amounts. Audited."""
+    from app.services.reports import _cell        # spreadsheet formula-injection guard
+    show = can(user, "hrm_pay_amounts_view")
+    out = [["employee_code", "employee_name", "name_ar", "plan_code", "plan", "provider", "status", "start_date",
+            "end_date", "dependents"] + (["employee_contribution", "employer_contribution"] if show else [])]
+    rows = enrolments(user, f)
+    for r in rows:
+        out.append([_cell(v) for v in [r["employee_code"], r["employee_name"], r["emp_ar"] or "", r["plan_code"],
+                                       r["plan_en"], r["provider"] or "", r["status"], r["start_date"] or "",
+                                       r["end_date"] or "", r["n_dep"]]
+                    + ([r["employee_contribution"] or "", r["employer_contribution"] or ""] if show else [])])
+
+    def go(conn):
+        audit(conn, user, "hrm_data_export", f"benefit enrolments: {len(rows)} rows, plan {f.get('plan_id') or 'all'}, "
+              f"status {f.get('status') or 'all'}, amounts={'yes' if show else 'no'}")
+    run(go)
+    return out
+
+
+def departments(user):
+    """The departments that have people in this user's scope."""
+    conn = get_db()
+    try:
+        sql, params = scope_clause(user, "e")
+        return [dict(r) for r in conn.execute(
+            "SELECT id, name_en, name_ar, name_tr FROM hrm_departments WHERE id IN (SELECT e.dept_id FROM "
+            f"prob_employees e WHERE COALESCE(e.is_deleted,0)=0 AND {sql}) ORDER BY name_en", params).fetchall()]
     finally:
         conn.close()
 

@@ -353,13 +353,37 @@ def to_payroll(conn, claim, period, user):
     """THE payroll hand-off (lane C public API, no payroll internals touched): one approved claim
     becomes a pending EARNING adjustment for `period` in hrm_pay_adjustments, labelled with the
     claim reference. Payroll's own maker-checker approves it (the handing-off user is the maker
-    and can never check it), the run pays it, and at lock the adjustment is 'applied' — sync()
-    then marks the claim paid. Whether a reimbursement is taxable is payroll's rule, not ours.
+    and can never check it), the run pays it, and once its money is sent sync()
+    then marks the claim paid. Code EXP_REIMB keeps it out of the income-tax base.
     Returns (adjustment_id, None) or (None, payroll error code). Inside the caller's transaction."""
     from app.hrm.payroll import ledgers
     return ledgers.add_adjustment(conn, claim["employee_id"], period, None, "EARNING",
                                   f"Expense reimbursement {claim['ref']}", claim["total"],
-                                  f"Approved expense claim {claim['ref']}: {claim['title']}"[:300], claim["ref"], user)
+                                  f"Approved expense claim {claim['ref']}: {claim['title']}"[:300], claim["ref"], user,
+                                  code="EXP_REIMB")
+
+
+def left_to_pay(c):
+    return Decimal(c["total"] or "0") - Decimal(c.get("advance_netted") or "0")
+
+
+def _net_advance(conn, c, user):
+    """Finance settles the claim: the trip's travel advance comes off first (lane I). Returns what is still
+    to pay; zero means the advance covered it and the claim is closed here."""
+    from app.hrm.travel.services import settle_advance
+    left = left_to_pay(c)
+    n = settle_advance(conn, c, left, user)
+    if n:
+        conn.execute("UPDATE hrm_exp_claims SET advance_netted=? WHERE id=?",
+                     (str(Decimal(c.get("advance_netted") or "0") + n), c["id"]))
+    if left - n <= 0:
+        now = utcnow()
+        conn.execute("UPDATE hrm_exp_claims SET status='paid', pay_method='advance', pay_period=NULL, paid_at=?, "
+                     "paid_by=?, updated_at=? WHERE id=?", (now, user["username"], now, c["id"]))
+        bell(conn, [username_of_employee(conn, c["employee_id"])], f"hrm:exp:paid:{c['id']}", "Expense claim paid",
+             f"{c['ref']} was settled against your travel advance", f"/hr/me/expenses/{c['id']}")
+        audit(conn, user, "hrm_exp_paid", f"{c['ref']} by the travel advance")
+    return left - n
 
 
 def send_to_payroll(user, cid, period):
@@ -372,9 +396,13 @@ def send_to_payroll(user, cid, period):
         if not (conn.execute("UPDATE hrm_exp_claims SET status='to_payroll', pay_method='payroll', pay_period=?, "
                              "updated_at=? WHERE id=? AND status='approved'", (p, utcnow(), cid)).rowcount or 0):
             raise Err("hrm.exp.err.state")
-        aid, err = to_payroll(conn, c, p, user)
+        left = _net_advance(conn, c, user)
+        if left <= 0:
+            return None
+        aid, err = to_payroll(conn, dict(c, total=str(left)), p, user)
         if err:
-            raise Err(f"hrm.exp.err.pay_{err}" if err in ("period_locked", "after_cutoff") else "hrm.exp.err.payroll")
+            raise Err(f"hrm.exp.err.pay_{err}" if err in ("period_locked", "after_cutoff", "no_period",
+                                                             "after_exit") else "hrm.exp.err.payroll")
         conn.execute("UPDATE hrm_exp_claims SET pay_adjustment_id=? WHERE id=?", (aid, cid))
         bell(conn, [username_of_employee(conn, c["employee_id"])], f"hrm:exp:payroll:{cid}", "Expense claim",
              f"{c['ref']} will be paid with the {p} salary", f"/hr/me/expenses/{cid}")
@@ -392,6 +420,8 @@ def mark_paid(user, cid, note):
                              "pay_note=?, updated_at=? WHERE id=? AND status='approved'",
                              (now, user["username"], (note or "").strip()[:200] or None, now, cid)).rowcount or 0):
             raise Err("hrm.exp.err.state")
+        if _net_advance(conn, c, user) <= 0:
+            return
         bell(conn, [username_of_employee(conn, c["employee_id"])], f"hrm:exp:paid:{cid}", "Expense claim paid",
              f"{c['ref']} has been paid", f"/hr/me/expenses/{cid}")
         audit(conn, user, "hrm_exp_paid", c["ref"])
@@ -399,12 +429,17 @@ def mark_paid(user, cid, note):
 
 
 def sync(conn):
-    """Follow the payroll adjustments: applied (run locked) -> paid; rejected by the payroll
-    checker -> back to approved so Finance settles it another way. Caller commits."""
+    """Follow the payroll adjustments: applied and the run's money sent (not held) -> paid; rejected or
+    voided by the payroll checker -> back to approved so Finance settles it another way; moved to
+    another month -> the claim follows. Caller commits."""
     now = utcnow()
     for r in conn.execute("SELECT c.id, c.ref, c.employee_id, a.status AS a_status, a.decision_reason, a.run_id "
                           "FROM hrm_exp_claims c JOIN hrm_pay_adjustments a ON a.id=c.pay_adjustment_id "
-                          "WHERE c.status='to_payroll' AND a.status IN ('applied','rejected')").fetchall():
+                          "LEFT JOIN hrm_pay_runs r ON r.id=a.run_id "
+                          "LEFT JOIN hrm_pay_run_emps x ON x.run_id=a.run_id AND x.employee_id=a.employee_id "
+                          "WHERE c.status='to_payroll' AND (a.status IN ('rejected','void') OR (a.status='applied' "
+                          "AND r.status IN ('disbursed','paid') AND (x.paid_at IS NOT NULL OR x.pay_channel IS NULL)))"
+                          ).fetchall():
         if r["a_status"] == "applied":
             conn.execute("UPDATE hrm_exp_claims SET status='paid', paid_at=?, paid_by='payroll', pay_note=?, "
                          "updated_at=? WHERE id=?", (now, f"payroll run {r['run_id']}", now, r["id"]))
@@ -414,6 +449,9 @@ def sync(conn):
             conn.execute("UPDATE hrm_exp_claims SET status='approved', pay_method=NULL, pay_period=NULL, "
                          "pay_adjustment_id=NULL, pay_note=?, updated_at=? WHERE id=?",
                          (("payroll: " + (r["decision_reason"] or "rejected"))[:200], now, r["id"]))
+    conn.execute("UPDATE hrm_exp_claims SET pay_period=(SELECT a.target_period FROM hrm_pay_adjustments a WHERE "
+                 "a.id=hrm_exp_claims.pay_adjustment_id) WHERE status='to_payroll' AND pay_adjustment_id IS NOT NULL "
+                 "AND pay_period<>(SELECT a.target_period FROM hrm_pay_adjustments a WHERE a.id=hrm_exp_claims.pay_adjustment_id)")
     # the period locked while the adjustment was still pending / approved-after-the-calculation:
     # it will never be paid. Void it and give the claim back to Finance to settle again.
     for r in conn.execute("SELECT c.id, a.id AS aid FROM hrm_exp_claims c JOIN hrm_pay_adjustments a "
@@ -462,11 +500,15 @@ def detail(user, cid):
         lvl = level(conn, user, employee(conn, c["employee_id"]), VIEW)
         if not lvl and c["wf_instance_id"] and any(t["instance_id"] == c["wf_instance_id"]
                                                    for t in wf.pending_for(user)):
-            lvl = "approver"        # e.g. Finance outside their scope_department: the task must open
+            lvl = "approver"        # e.g. the desk that decides without a list right: the task must open
         if not lvl or (c["status"] == "draft" and lvl != "self"):
             return None
         c["level"] = lvl
         c["lines"] = lines_of(conn, cid)
+        if c["status"] == "approved":            # what Finance will really pay, and why
+            from app.hrm.travel.services import advances_on_claim
+            c["trips"] = advances_on_claim(conn, c, left_to_pay(c))
+            c["to_pay"] = left_to_pay(c) - sum(a for _, _, a in c["trips"])
         return c
     finally:
         conn.close()
@@ -551,10 +593,20 @@ def export_rows(user, f):
 
 
 def payment_list(user):
-    """Approved claims waiting for a direct payment (not handed to payroll), one row each."""
+    """Approved claims waiting for a direct payment (not handed to payroll), one row each. The amount is
+    what is left after the trip's travel advance."""
+    from app.hrm.travel.services import advances_on_claim
     head = ["reference", "employee_code", "employee_name", "currency", "amount", "approved_at_utc"]
-    rows = [[r["ref"], r["employee_code"], r["employee_name"], r["currency"], r["total"], r["approved_at"] or ""]
-            for r in queue(user, {"status": "approved"})]
+    claims, rows, conn = queue(user, {"status": "approved"}), [], get_db()
+    try:
+        for r in claims:
+            left = left_to_pay(r)
+            left -= sum(a for _, _, a in advances_on_claim(conn, r, left))
+            if left > 0:
+                rows.append([r["ref"], r["employee_code"], r["employee_name"], r["currency"], str(left),
+                             r["approved_at"] or ""])
+    finally:
+        conn.close()
     return head, rows
 
 

@@ -17,7 +17,7 @@
 {# lane J: Arabic offer letter (pay lines only with amounts access) #}
 {% if o.status in ('approved', 'sent', 'accepted') %}<div class="hrm-acts"><a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_recruit.offer_letter', oid=o.id) }}" data-i18n="hrm.rec.off.letter">Offer letter (PDF)</a></div>{% endif %}
 </div>
-{% if o.employee_id %}<div class="hrm-note"><span data-i18n="hrm.rec.off.draft_employee">A draft employee file was opened and onboarding started.</span>
+{% if o.employee_id and o.status == 'accepted' %}<div class="hrm-note"><span data-i18n="hrm.rec.off.draft_employee">A draft employee file was opened and onboarding started.</span>
   <a href="{{ url_for('hrm_onboard.plans') }}" data-i18n="hrm.onb.tab.plans">Plans</a></div>{% endif %}
 
 <div class="grid cols-2">
@@ -79,6 +79,12 @@
         <div class="field"><label for="ov_r" data-i18n="hrm.rec.off.override_approve">Override in writing (open checks / above the approved headcount)</label>
           <input id="ov_r" name="override_reason" maxlength="500" required></div>
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.off.override_btn">Record the override</button></form>
+      {% endif %}
+      {% if o.status == 'accepted' and o.employee_id and mgr %}
+      <form method="post" action="{{ act|replace('X', 'no_show') }}" class="hrm-sec" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('hrm.rec.off.no_show_q')) || 'Undo this hire?')">{{ m.csrf() }}
+        <div class="field"><label for="ns_r" data-i18n="hrm.rec.off.no_show_note">The person did not start, or declined after accepting. The draft file, the onboarding and the offer are cancelled and the seat opens again. Not for someone whose file is already active: that is an exit.</label>
+          <input id="ns_r" name="reason" maxlength="500" required data-i18n-ph="hrm.onb.f.reason" placeholder="Reason"></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.off.no_show">Did not join</button></form>
       {% endif %}
       {% if o.status in ('draft', 'hr_review', 'approved', 'sent') and mgr %}
       <form method="post" action="{{ act|replace('X', 'withdraw') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
@@ -159,6 +165,6 @@
 
 <div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.rec.f.events">Events</h3></div>
   <div class="panel-pad"><ol class="hrm-hist">
-    {% for e in o.events %}<li>{{ e.at|lt }} · <b>{{ e.kind|replace('_', ' ') }}</b> · {{ e.actor or '—' }}{% if e.detail %} — {{ e.detail }}{% endif %}</li>{% else %}<li class="muted">—</li>{% endfor %}
+    {% for e in o.events %}<li>{{ e.at|lt }} · {{ m.ev(e) }}</li>{% else %}<li class="muted">—</li>{% endfor %}
   </ol></div></div>
 {% endblock %}

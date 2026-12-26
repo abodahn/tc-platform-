@@ -20,7 +20,8 @@
       <thead><tr><th data-i18n="hrm.pay.c.period">Month</th><th class="pay-num" data-i18n="hrm.pay.c.net">Net pay</th><th data-i18n="hrm.pay.c.ref">Reference</th><th></th></tr></thead>
       <tbody>{% for s in rows %}<tr>
         <td data-lv-primary><b><bdi>{{ s.period }}</bdi></b></td>
-        <td class="pay-num">{{ money(s.net) }}</td>
+        <td class="pay-num">{{ money(s.net) }}{% if s.came_back %}<div class="pay-warn" data-i18n="hrm.pay.my.came_back">This pay came back and was not received. Check your bank details with HR.</div>
+          {% elif s.held %}<div class="pay-warn" data-i18n="hrm.pay.my.held">Not paid yet: your payment details are missing. Please see HR.</div>{% endif %}</td>
         <td class="pay-mono">{{ s.verify_ref }}</td>
         <td><a data-file-download class="btn btn-primary btn-sm" href="{{ url_for('hrm_pay.my_payslip_pdf', slip_id=s.id) }}" data-i18n="hrm.pay.my.open">Open PDF</a></td>
       </tr>{% endfor %}</tbody>

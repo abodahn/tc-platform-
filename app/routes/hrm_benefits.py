@@ -3,10 +3,15 @@
   /hr/benefits-admin                    tabs: plans (catalogue + eligibility), enrolments, summary
   POST /hr/benefits-admin/plans[/<id>]  create / edit a plan
   POST /hr/benefits-admin/enrol         enrol an employee
+  POST /hr/benefits-admin/enrol-many    enrol a department (or everybody); GET ?tab=enrolments&many=1 previews it
+  /hr/benefits-admin/enrolments.csv     the filtered list for the insurer (hrm_data_export)
   /hr/benefits-admin/enrolments/<id>    one enrolment: confirm / waive / terminate, dependents
   /hr/me/benefits                       my enrolments + dependents, plans I may ask to join
 """
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+import csv
+import io
+
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
 from app.auth import current_user, login_required, permission_required
 from app.db import get_db
@@ -14,6 +19,9 @@ from app.hrm.benefits import services as B
 from app.hrm.comp.common import can, masker
 
 bp = Blueprint("hrm_benefits", __name__, url_prefix="/hr")
+
+
+LIST_MAX = 300
 
 
 def _lang(user):
@@ -43,9 +51,17 @@ def admin():
         conn.close()
     edit = next((p for p in plans if str(p["id"]) == request.args.get("edit")), None)
     manage = can(user, "hrm_ben_manage")
+    many = err = None
+    if tab == "enrolments" and manage and request.args.get("many"):
+        many, err = B.enrol_many(user, request.args)
+        if err:
+            flash(err, "error")
+    rows = B.enrolments(user, f, LIST_MAX + 1) if tab == "enrolments" else []
     return render_template(
         "hrm/benefits/admin.html", tab=tab, flt=f, plans=plans, edit=edit, grades=grades, ctypes=ctypes,
-        rows=B.enrolments(user, f) if tab == "enrolments" else [], summary=B.summary(user) if tab == "summary" else None,
+        rows=rows[:LIST_MAX], more=len(rows) > LIST_MAX, list_max=LIST_MAX, many=many, marg=request.args,
+        depts=B.departments(user) if tab == "enrolments" and manage else [],
+        can_export=can(user, "hrm_data_export"), summary=B.summary(user) if tab == "summary" else None,
         employees=B.employees_for_select(user) if tab == "enrolments" and manage else [],
         types=B.PLAN_TYPES, statuses=B.STATUSES, can_manage=manage, lang=_lang(user),
         money=masker(can(user, "hrm_pay_amounts_view")), show_amounts=can(user, "hrm_pay_amounts_view"),
@@ -70,6 +86,29 @@ def enrol():
     eid, err = B.enrol(current_user(), request.form)
     _done(err, "hrm.ben.msg.enrolled")
     return redirect(url_for("hrm_benefits.enrolment", eid=eid) if eid else url_for("hrm_benefits.admin", tab="enrolments"))
+
+
+@bp.route("/benefits-admin/enrol-many", methods=["POST"])
+@login_required
+@permission_required("hrm_ben_manage")
+def enrol_many():
+    res, err = B.enrol_many(current_user(), request.form, apply=True)
+    _done(err, "hrm.ben.msg.enrolled_many")
+    return redirect(url_for("hrm_benefits.admin", tab="enrolments", plan_id=res["plan"]["id"] if res else None))
+
+
+@bp.route("/benefits-admin/enrolments.csv")
+@login_required
+@permission_required("hrm_data_export")
+def enrolments_csv():
+    user = current_user()
+    if not can(user, B.VIEW):
+        abort(403)
+    buf = io.StringIO()
+    csv.writer(buf).writerows(B.export_rows(user, {k: request.args.get(k, "") for k in ("status", "plan_id", "q")}))
+    return Response("\ufeff" + buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=benefit_enrolments.csv",
+                             "Cache-Control": "private, no-store"})
 
 
 @bp.route("/benefits-admin/enrolments/<int:eid>")

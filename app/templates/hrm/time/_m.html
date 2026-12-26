@@ -28,6 +28,7 @@
   .hrt .tl { list-style: none; margin: 0; padding: 0; }
   .hrt .tl li { padding: 10px 0; border-bottom: 1px solid var(--line-2); display: grid; gap: 2px; }
   .hrt .tl li:last-child { border-bottom: 0; }
+  .hrt .tl li::before, .hrt .tl li::after { display: none; }   /* app.css draws timeline dots on .tl */
   .hrt .muted-s { color: var(--muted); font-size: 13px; }
   @media (max-width: 767.98px) {
     .hrt .acts .btn { flex: 1 1 140px; }
@@ -53,6 +54,15 @@
 {%- endmacro %}
 
 {% macro csrf() -%}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{%- endmacro %}
+
+{% macro pager(pg) -%}
+{%- if pg.pages > 1 %}{% set here = dict(request.view_args or {}, **request.args.to_dict()) %}
+<div class="acts mt-4" style="align-items:center">
+  {% if pg.p > 1 %}<a class="btn btn-ghost btn-sm" href="{{ url_for(request.endpoint, **dict(here, **{pg.name: pg.p - 1})) }}" data-i18n="hrm.core.c.prev">Previous</a>{% endif %}
+  <span class="muted-s"><bdi dir="ltr">{{ (pg.p - 1) * pg.size + 1 }}–{{ [pg.p * pg.size, pg.n]|min }} / {{ pg.n }}</bdi></span>
+  {% if pg.p < pg.pages %}<a class="btn btn-ghost btn-sm" href="{{ url_for(request.endpoint, **dict(here, **{pg.name: pg.p + 1})) }}" data-i18n="hrm.core.c.next">Next</a>{% endif %}
+</div>{% endif %}
+{%- endmacro %}
 
 {% macro nolink() -%}
 <div class="panel"><div class="panel-pad">

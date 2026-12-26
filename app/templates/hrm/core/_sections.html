@@ -34,6 +34,8 @@
   <dt data-i18n="hrm.core.f.fingerprint_id">Fingerprint ID</dt><dd>{{ e.fingerprint_id or '—' }}</dd>
   {% endif %}
   {% if e.exit_date %}<dt data-i18n="hrm.core.f.exit_date">Exit date</dt><dd>{{ e.exit_date }}</dd>{% endif %}
+  {% if f.past and not e.exit_date %}<dt data-i18n="hrm.core.f.past_service">Earlier service</dt><dd>{% for a, b in f.past %}<div><bdi>{{ a or '—' }} → {{ b }}</bdi></div>{% endfor %}</dd>{% endif %}
+  {% if f.show_sensitive and e.disabled %}<dt data-i18n="hrm.core.f.disability">Disability</dt><dd><span data-i18n="hrm.core.f.dis_yes">Registered</span>{% if e.disability_cert %} · <span dir="ltr">{{ e.disability_cert }}</span>{% endif %}{% if e.disability_expiry %} · <span data-i18n="hrm.core.exp.date">Expiry date</span> {{ e.disability_expiry }}{% endif %}</dd>{% endif %}
 </dl></div></div>
 {% endmacro %}
 
@@ -92,14 +94,14 @@
 </div></div>
 {% endmacro %}
 
-{% macro documents(f, edit=False, self_upload=False) %}
+{% macro documents(f, edit=False, self_upload=False, types=()) %}
 <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.documents">Documents</h3></div><div class="panel-pad">
   <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.doc.sub">The file is complete when every required document is received (or waived with a note) — the workflow loops back while any is missing.</p>
   <table class="tbl tbl-stack">
     <thead><tr><th data-i18n="hrm.core.doc.type">Document</th><th data-i18n="hrm.core.c.status">Status</th><th data-i18n="hrm.core.c.note">Note</th>{% if edit %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for d in f.docs %}
-      <tr><td><b data-i18n="hrm.core.doc.t_{{ d.doc_type }}">{{ d.doc_type|replace('_', ' ')|capitalize }}</b>{% if not d.required %} <span class="muted" data-i18n="hrm.core.doc.optional">(optional)</span>{% endif %}
+      <tr><td><b>{{ d.label }}</b>{% if not d.required %} <span class="muted" data-i18n="hrm.core.doc.optional">(optional)</span>{% endif %}
           {% if d.can_download %}<div><a href="{{ url_for('hrm_core.employee_doc_file', emp_id=f.emp.id, doc_id=d.id) }}" dir="ltr">{{ d.file_name }}</a></div>
           {% elif d.file_name %}<div class="muted" style="font-size:14px" data-i18n="hrm.core.doc.restricted">Scan on file (restricted)</div>{% endif %}
           {% if self_upload and d.status in ('missing', 'received') %}
@@ -120,6 +122,14 @@
     {% endfor %}
     </tbody>
   </table>
+  {% if edit and types %}
+  <form method="post" action="{{ url_for('hrm_core.employee_doc_add', emp_id=f.emp.id) }}" class="flex gap wrap center mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label for="dt_add" data-i18n="hrm.core.dt.add_line">Add a document to this file</label>
+    <select id="dt_add" name="doc_type" required style="flex:1 1 200px">{% for t in types %}<option value="{{ t.code }}">{{ t['name_' ~ (cu.lang_pref or 'en')] or t.name_en }}</option>{% endfor %}</select>
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.add">Add</button>
+    {% if can('hrm_core_manage') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.doc_types') }}" data-i18n="hrm.core.nav.doc_types">Document types</a>{% endif %}</form>
+  {% endif %}
 </div></div>
 {% endmacro %}
 
@@ -156,7 +166,45 @@
 </div></div>
 {% endmacro %}
 
-{% macro bank(f, edit=False) %}
+{% macro custody(f, edit=False, sign=False) %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tabs.custody">Custody</h3></div><div class="panel-pad">
+  <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.cus.sub">Tools, uniform, laptop, keys: what this person received and still holds. The employee confirms each item on their own page, or HR notes the signed paper.</p>
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.cus.item">Item</th><th data-i18n="hrm.core.cus.given">Given</th><th data-i18n="hrm.core.cus.signed">Receipt</th><th data-i18n="hrm.core.cus.returned">Returned</th></tr></thead>
+    <tbody>
+    {% for c in f.custody %}
+      <tr><td><b>{{ c.item }}</b> × <bdi>{{ c.qty }}</bdi>{% if c.tag %} <span class="muted" dir="ltr">{{ c.tag }}</span>{% endif %}{% if c.note %}<div class="muted" style="font-size:14px">{{ c.note|ut }}</div>{% endif %}</td>
+        <td><bdi>{{ c.given_on }}</bdi></td>
+        <td>{% if c.signed_at %}<span class="tag" data-i18n="hrm.core.cus.by_{{ c.signed_how }}">{{ 'Confirmed by the employee' if c.signed_how == 'self' else 'Signed on paper' }}</span>
+          {% elif sign and not c.returned_on %}<form method="post" action="{{ url_for('hrm_core.me_custody_sign', cid=c.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="btn btn-primary btn-sm" data-i18n="hrm.core.cus.sign">I received it</button></form>
+          {% else %}<span class="tag" data-i18n="hrm.core.cus.unsigned">Not confirmed yet</span>{% endif %}</td>
+        <td>{% if c.returned_on %}<bdi>{{ c.returned_on }}</bdi>{% elif edit %}
+          <form method="post" action="{{ url_for('hrm_core.employee_custody', emp_id=f.emp.id, cid=c.id) }}" class="flex gap wrap center">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="date" name="returned_on" aria-label="Returned on" style="flex:1 1 150px">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.cus.return">Returned</button></form>{% else %}—{% endif %}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.none">Nothing recorded yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% if edit and f.emp.status != 'exited' %}
+  <form method="post" action="{{ url_for('hrm_core.employee_custody', emp_id=f.emp.id) }}" class="mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <h4 data-i18n="hrm.core.cus.add">Hand over an item</h4>
+    <div class="grid cols-4">
+      <div class="field"><label data-i18n="hrm.core.cus.item">Item</label><input name="item" required maxlength="120"></div>
+      <div class="field"><label data-i18n="hrm.core.cus.tag">Serial / tag</label><input name="tag" maxlength="60" dir="ltr"></div>
+      <div class="field"><label data-i18n="hrm.core.cus.qty">Quantity</label><input name="qty" type="number" min="1" value="1" inputmode="numeric"></div>
+      <div class="field"><label data-i18n="hrm.core.cus.given">Given</label><input type="date" name="given_on"></div>
+    </div>
+    <div class="field mt-4"><label data-i18n="hrm.core.c.note">Note</label><input name="note" maxlength="200"></div>
+    <label class="chk mt-4"><input type="checkbox" name="signed_paper" value="1"> <span data-i18n="hrm.core.cus.paper">The receipt was signed on paper</span></label>
+    <div><button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button></div>
+  </form>
+  {% endif %}
+</div></div>
+{% endmacro %}
+
+{% macro bank(f, edit=False, may_pay=False, nxt='') %}
 <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.bank">Bank &amp; payment</h3></div><div class="panel-pad">
   {% if not f.show_sensitive %}<p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.bank.masked">Account numbers are masked. Only HR with sensitive-data access sees them in full.</p>{% endif %}
   <table class="tbl tbl-stack">
@@ -168,6 +216,18 @@
     {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.none">Nothing recorded yet.</td></tr>{% endfor %}
     </tbody>
   </table>
+  {% if f.bank_waiting %}{% set w = f.bank_waiting %}
+  <div class="hra-blocked mt-4">
+    <b data-i18n="hrm.core.bank.waiting">New account waiting for a second person</b>: <bdi dir="ltr">{{ w.dest }}</bdi> · <span data-i18n="hrm.core.asg.from">From</span> <bdi>{{ w.valid_from }}</bdi>{% if f.level == 'hr' %} · <bdi>{{ w.created_by }}</bdi>{% endif %}
+    <div class="muted" data-i18n="hrm.core.bank.waiting_sub">Pay keeps going to the current account until it is confirmed.</div>
+    {% if edit and (may_pay or w.created_by == cu.username) %}
+    <form method="post" action="{{ url_for('hrm_core.confirm_bank', rid=w.id) }}" class="flex gap wrap mt-4">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
+      {% if may_pay and w.created_by != cu.username %}<button class="btn btn-primary btn-sm" name="decision" value="confirm" data-i18n="hrm.core.cf.confirm">Confirm</button>{% endif %}
+      <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.core.cf.reject">Reject</button></form>
+    {% endif %}
+  </div>
+  {% endif %}
   {% if edit and f.show_sensitive %}
   <form method="post" action="{{ url_for('hrm_core.employee_bank', emp_id=f.emp.id) }}" class="mt-4" autocomplete="off">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -187,6 +247,15 @@
 
 {% macro time(f) %}
 <div class="grid cols-2">
+{% if f.days is not none and f.days is defined %}
+<div class="panel" style="grid-column:1/-1"><div class="panel-head"><h3 data-i18n="hrm.core.att.days">Last 62 days</h3></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.att.day">Day</th><th data-i18n="hrm.core.c.status">Status</th><th data-i18n="hrm.core.att.in">In</th><th data-i18n="hrm.core.att.out">Out</th><th data-i18n="hrm.core.att.late">Late (min)</th></tr></thead>
+    <tbody>{% for a in f.days %}<tr><td><b dir="ltr">{{ a.work_date }}</b></td><td><span class="tag" data-i18n="hrm.time.st.{{ a.status or 'none' }}">{{ a.status or '—' }}</span></td><td><bdi dir="ltr">{{ a.check_in or '—' }}</bdi></td><td><bdi dir="ltr">{{ a.check_out or '—' }}</bdi></td><td>{{ a.late_minutes or 0 }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted" data-i18n="hrm.time.me.no_days">No attendance recorded yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</div></div>
+{% endif %}
 <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.leave">Leave balance</h3></div><div class="panel-pad">
   {% for l in f.leave %}
   <div class="flex gap center" style="justify-content:space-between;min-height:40px"><span data-i18n="hrm.core.leave.{{ l.leave_type }}">{{ l.leave_type|replace('_', ' ')|capitalize }}</span><b dir="ltr">{{ l.balance }}</b></div>

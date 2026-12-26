@@ -241,6 +241,8 @@ def save_role():
         row = conn.execute("SELECT id FROM custom_roles WHERE role_key=?", (key,)).fetchone()
         is_builtin = 1 if key in BUILTIN_ROLE_KEYS else 0
         pj = json.dumps(perms)
+        from app.hrm.admin.services import role_perms_changed
+        role_perms_changed(conn, current_user(), key, (effective_roles().get(key) or {}).get("perms") or (), perms)
         if row:
             conn.execute("UPDATE custom_roles SET label=?, perms_json=?, updated_at=? WHERE role_key=?",
                          (label, pj, utcnow(), key))
@@ -273,7 +275,10 @@ def delete_role(role_key):
         elif in_use and role_key not in BUILTIN_ROLE_KEYS:
             flash("role_in_use", "error")   # custom role still assigned -> reassign first
         else:
+            was = (effective_roles().get(role_key) or {}).get("perms") or ()
             conn.execute("DELETE FROM custom_roles WHERE role_key=?", (role_key,))
+            from app.hrm.admin.services import role_perms_changed
+            role_perms_changed(conn, current_user(), role_key, was, (ROLES.get(role_key) or {}).get("perms") or ())
             conn.commit()
             refresh_db_roles()
             log_audit(current_user()["username"], "role_delete", role_key, request.remote_addr or "")
@@ -307,10 +312,12 @@ def add_user():
         if exists:
             flash("user_exists", "error")
         else:
-            conn.execute(
+            uid = conn.execute(
                 """INSERT INTO users (username,password_hash,full_name,email,role,created_at)
                    VALUES (?,?,?,?,?,?)""",
-                (username, generate_password_hash(password), full_name, email, role, utcnow()))
+                (username, generate_password_hash(password), full_name, email, role, utcnow())).lastrowid
+            from app.hrm.admin.services import role_changed
+            role_changed(conn, current_user(), uid, username, {"role": None}, {"role": role})
             conn.commit()
             log_audit(current_user()["username"], "user_create",
                       f"Created user {username} ({role})", request.remote_addr or "")
@@ -418,6 +425,7 @@ def import_users():
     import io as _io
     import csv as _csv
     import base64 as _b64
+    from app.hrm.admin.services import role_changed
     alphabet = _string.ascii_letters + _string.digits + "!@#$%*?"
     now = utcnow()
     created = skipped = errors = 0
@@ -434,10 +442,11 @@ def import_users():
                     skipped += 1
                     continue
                 pw = shared if mode == "shared" else "".join(_secrets.choice(alphabet) for _ in range(12))
-                conn.execute(
+                uid = conn.execute(
                     "INSERT INTO users (username,password_hash,full_name,email,role,created_at) "
                     "VALUES (?,?,?,?,?,?)",
-                    (u, generate_password_hash(pw), r["full_name"] or u, r["email"], role, now))
+                    (u, generate_password_hash(pw), r["full_name"] or u, r["email"], role, now)).lastrowid
+                role_changed(conn, current_user(), uid, u, {"role": None}, {"role": role})    # HR hears of HR roles
                 created += 1
                 if mode != "shared":
                     creds.append((u, r["full_name"], r["email"], pw))
@@ -492,6 +501,11 @@ def edit_user(uid):
         if row["username"] == current_user()["username"] and not grants_admin:
             flash("cannot_demote_self", "error")
             return redirect(url_for("admin.index") + "#users")
+        from app.hrm.admin.services import _extra, role_changed
+        if (row["username"] == current_user()["username"] and current_user().get("role") != "super_admin"
+                and (role != row["role"] or set(extra) != _extra(dict(row)))):
+            flash("hrm.adm.err.own_role", "error")          # nobody but a super admin edits their own rights
+            return redirect(url_for("admin.index") + "#users")
         if new_password:
             ok, msg = validate_password(new_password)
             if not ok:
@@ -522,6 +536,7 @@ def edit_user(uid):
         if f.get("email_off_shown") == "1":     # a form without the box keeps the user's choice
             prefs["email"] = not email_off      # same switch as the user's own profile toggle
         conn.execute("UPDATE users SET notif_prefs=? WHERE id=?", (json.dumps(prefs), uid))
+        role_changed(conn, current_user(), uid, row["username"], dict(row), {"role": role, "extra_perms": extra_json})
         conn.commit()
         log_audit(current_user()["username"], "user_edit",
                   f"Edited {row['username']}: name={full_name}, role={role}, "
@@ -548,6 +563,9 @@ def toggle_user(uid):
         else:
             newval = 0 if row["is_active"] else 1
             conn.execute("UPDATE users SET is_active=? WHERE id=?", (newval, uid))
+            if not newval:                      # HR steps waiting on this person go to the HR manager
+                from app.hrm.workflow import reassign_tasks
+                reassign_tasks(conn, uid, "account switched off", current_user())
             conn.commit()
             log_audit(current_user()["username"], "user_toggle",
                       f"Set {row['username']} active={newval}", request.remote_addr or "")

@@ -27,6 +27,7 @@ from pathlib import Path
 from app.db import get_db, utcnow
 from app.hrm import workflow as wf
 from app.hrm.core import services as core
+from app.hrm.dbx import bulk_insert
 from app.security import user_has_permission
 
 log = logging.getLogger("tc.hrm.engage")
@@ -1122,20 +1123,45 @@ def acknowledge(user, vid, channel="web"):
     return _run(go)
 
 
-def acknowledge_paper(vid, ack_id, user):
-    """HR records a signed paper acknowledgement for someone (no account / no phone). Audited."""
+def acknowledge_paper(vid, ack_ids, user):
+    """HR records the signed paper acknowledgements of one or many people (no account / no phone): one audit
+    line each. A line signed in the meantime is left as it is; nothing left to record = refused."""
     def go(conn):
         need(user, EM)
         v = _version(conn, vid)
         if not v or v["status"] != "published" or not v["requires_ack"]:
             raise Err("hrm.eng.err.not_found")
-        if not (conn.execute("UPDATE hrm_policy_acks SET acknowledged_at=?, channel='paper', acked_by=? WHERE id=? "
-                             "AND version_id=? AND acknowledged_at IS NULL",
-                             (utcnow(), user["id"], ack_id, vid)).rowcount or 0):
+        if not ack_ids:
+            raise Err("hrm.eng.err.pick_people")
+        want, now, done = sorted(set(ack_ids)), utcnow(), []
+        for i in range(0, len(want), 900):                      # under SQLite's bind limit
+            part = want[i:i + 900]
+            done += [r["id"] for r in conn.execute(
+                "UPDATE hrm_policy_acks SET acknowledged_at=?, channel='paper', acked_by=? WHERE version_id=? AND "
+                f"acknowledged_at IS NULL AND id IN ({','.join('?' * len(part))}) RETURNING id",
+                [now, user["id"], vid] + part).fetchall()]
+        if not done:
             raise Err("hrm.eng.err.already")
-        core.audit(conn, user, "hrm_eng_policy_ack_paper", f"{v['code']} v{v['version']} ack {ack_id}")
+        bulk_insert(conn, "audit_logs", ("username", "action", "detail", "ip", "created_at"),
+                    [(user["username"], "hrm_eng_policy_ack_paper", f"{v['code']} v{v['version']} ack {a}", "", now)
+                     for a in sorted(done)])
         return vid
     return _run(go)
+
+
+def exit_policy_acks(conn, emp_id, lwd, user, reason):
+    """A leaver no longer owes an acknowledgement (called by exit/people_close, the caller commits): the
+    unsigned lines of published policies go, a signed one stays as the record. -> what was closed."""
+    vids = [r["version_id"] for r in conn.execute(
+        "SELECT a.version_id FROM hrm_policy_acks a JOIN hrm_policy_versions v ON v.id=a.version_id WHERE "
+        "a.employee_id=? AND a.acknowledged_at IS NULL AND v.status='published' ORDER BY a.version_id",
+        (emp_id,)).fetchall()]
+    for vid in vids:
+        conn.execute("DELETE FROM hrm_policy_acks WHERE version_id=? AND employee_id=? AND acknowledged_at IS NULL",
+                     (vid, emp_id))
+        conn.execute("UPDATE hrm_policy_versions SET audience_count=audience_count-1 WHERE id=? AND audience_count>0",
+                     (vid,))
+    return [f"policy version {vid}: unsigned -> removed from the list" for vid in vids]
 
 
 _REFRESHED_ON = [None]       # Cairo date of the last refresh_audiences run in this process
@@ -1544,7 +1570,8 @@ def my_notifications(user, only_unread=False, limit=100):
         rows = [r for r in bell_scope.bell_rows(conn, user, limit=400) if r.get("module") == "hrm"]
         if only_unread:
             rows = [r for r in rows if not r["is_read"]]
-        return rows[:limit]
+        from app.approvals.notif_text import localise_rows
+        return localise_rows(rows[:limit], lang_of(user))
     finally:
         conn.close()
 

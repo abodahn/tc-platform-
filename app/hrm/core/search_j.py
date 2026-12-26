@@ -34,8 +34,9 @@ def entities(conn, user, fuzzy):
                 out.append({"type": "letter", "name": f"{r['ref']} · {r['employee_code']}", "sub": "HR letter",
                             "url": url_for("hrm_core.employee", emp_id=r["emp_id"])})
     if user_has_permission(user, "hrm_onboard_view"):
+        sql, args = S.dept_scope_sql(user, "e")
         for r in _rows(conn, "SELECT h.id, h.items, h.status, e.employee_code, e.employee_name FROM hrm_it_handoffs h "
-                             "JOIN prob_employees e ON e.id=h.employee_id ORDER BY h.id DESC LIMIT 300"):
+                             f"JOIN prob_employees e ON e.id=h.employee_id WHERE {sql} ORDER BY h.id DESC LIMIT 300", args):
             if fuzzy(f"it hand-off handoff {r['employee_code']} {r['employee_name']} {r['items']}"):
                 out.append({"type": "it_handoff", "name": f"{r['employee_code']} · {r['employee_name']}",
                             "sub": f"IT hand-off ({r['status']})", "url": url_for("hrm_onboard.it_handoffs")})

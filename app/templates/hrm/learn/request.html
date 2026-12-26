@@ -5,7 +5,7 @@
 {% set back_parent = url_for('hrm_learn.my_training') if level == 'self' else (url_for('hrm_learn.requests_list') if can('hrm_learn_view') else url_for('hrm.approvals')) %}
 {% block head %}{{ m.style() }}{% endblock %}
 {% block content %}
-{% set known_act = ('start', 'enter', 'skip', 'approve', 'reject', 'cancel_reason', 'end_completed', 'end_rejected', 'end_cancelled') %}
+{% set known_act = ('start', 'enter', 'skip', 'reassign', 'assignee_fallback', 'approve', 'reject', 'cancel_reason', 'end_completed', 'end_rejected', 'end_cancelled') %}
 <div class="hre">
 <div class="page-head"><div>
   <div class="eyebrow"><span data-i18n="hrm.learn.req.eyebrow">Training request</span> · {{ r.ref }}</div>
@@ -43,7 +43,7 @@
 <div class="panel hre-sec">
   <div class="panel-head"><h3 data-i18n="hrm.learn.req.history">History</h3></div>
   <div class="panel-pad"><ol class="hre-tl">{% for h in hist %}{% set a = (h.action or '')|replace(':', '_')|replace(' (delegate)', '') %}
-    <li><span class="d">{{ h.at|lt(16) }}</span><span><b {% if a in known_act %}data-i18n="hrm.learn.wf.{{ a }}"{% endif %}>{{ h.action }}</b> {{ h.actor or '' }}{% if h.reason %} · {{ wfr(h.action, h.reason) }}{% endif %}</span></li>
+    <li><span class="d">{{ h.at|lt(16) }}</span><span><b {% if a in known_act %}data-i18n="hrm.learn.wf.{{ a }}"{% endif %}>{{ h.action }}</b> {{ h.actor or '' }}{{ wfr(h.action, h.reason, ' · ') }}</span></li>
   {% endfor %}</ol></div>
 </div>
 {% endif %}

@@ -2,7 +2,7 @@
 {% import "hrm/recruit/_m.html" as m with context %}
 {% block title %}Onboarding feedback{% endblock %}
 {% set back_parent = url_for('hrm_onboard.console') %}
-{% block head %}{{ m.style() }}{% endblock %}
+{% block head %}{{ m.style() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/table-views.css') }}">{% endblock %}
 {% block content %}
 <div class="page-head"><div>
   <div class="eyebrow" data-i18n="hrm.onb.eyebrow">Onboarding</div>
@@ -12,19 +12,19 @@
 {{ m.onb_tabs('surveys') }}
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.onb.sv.by_q">By question</h3></div>
-  <table class="tbl tbl-stack">
+  <div class="panel-pad"><table class="tbl lv-cards">
     <thead><tr><th data-i18n="hrm.onb.sv.question">Question</th>
       {% for ms in milestones %}<th data-i18n="hrm.onb.sv.ms_{{ ms }}">{{ ms }}</th>{% endfor %}</tr></thead>
     <tbody>
     {% for q in questions %}
-    <tr><td data-i18n="hrm.onb.sv.q_{{ q }}">{{ q|replace('_', ' ')|capitalize }}</td>
+    <tr><td data-lv-primary data-i18n="hrm.onb.sv.q_{{ q }}">{{ q|replace('_', ' ')|capitalize }}</td>
       {% for ms in milestones %}{% set cell = a.grid[ms][q] %}
-      <td data-label="{{ ms }}">{% if cell.avg is not none %}<b>{{ cell.avg }}</b> <span class="muted">(n={{ cell.n }})</span>
+      <td data-label="{{ nav_t('hrm.onb.sv.ms_' ~ ms) }}">{% if cell.avg is not none %}<b>{{ cell.avg }}</b> <span class="muted">(n={{ cell.n }})</span>
         {% else %}<span class="muted" data-i18n="hrm.onb.sv.hidden">Too few answers</span>{% endif %}</td>
       {% endfor %}</tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </div>
 <div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="hrm.onb.sv.by_resp">Overall score by respondent</h3></div>

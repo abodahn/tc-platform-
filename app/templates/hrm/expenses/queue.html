@@ -50,7 +50,7 @@
         <th class="hf-num" data-i18n="hrm.exp.c.total">Total</th><th data-i18n="hrm.exp.c.status">Status</th><th data-i18n="hrm.exp.c.submitted">Sent</th></tr></thead>
       <tbody>{% for r in rows %}<tr>
         <td data-lv-primary><a href="{{ url_for('hrm_expenses.claim', cid=r.id) }}"><bdi>{{ r.ref }}</bdi></a> · {{ r.title }}</td>
-        <td><bdi>{{ r.employee_code }}</bdi> · {{ r.emp_ar if lang == 'ar' and r.emp_ar else r.employee_name }}</td>
+        <td><span><bdi>{{ r.employee_code }}</bdi> · {{ r.emp_ar if lang == 'ar' and r.emp_ar else r.employee_name }}</span></td>
         <td class="hf-num">{{ money(r.total) }} <span class="muted">{{ r.currency }}</span></td>
         <td>{{ f.tag('hrm.exp.st.', r.status) }}</td>
         <td>{{ r.submitted_at|lt if r.submitted_at else '—' }}</td>

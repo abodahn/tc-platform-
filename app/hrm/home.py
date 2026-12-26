@@ -30,6 +30,15 @@ _PAY_BUCKET = {"draft": "draft", "in_approval": "signing", "approved": "approved
                "disbursed": "paid", "paid": "paid"}
 
 
+def cards(user):
+    """[(i18n key, count, endpoint)] of the two short lists HR and payroll must not forget: what waits for a
+    second person, and what still blocks the system."""
+    from app.hrm.core import confirm, readiness
+    out = [("hrm.home.card_confirm", confirm.waiting(user)["n"], "hrm_core.confirmations"),
+           ("hrm.home.card_ready", readiness.open_count(user), "hrm_core.readiness")]
+    return [c for c in out if c[1]]
+
+
 def translator(lang):
     from app.hrm.analytics.services import _i18n
     d, en = _i18n(lang), _i18n("en")
@@ -211,6 +220,35 @@ def greeting(user, lang):
     d = today()
     return {"greet": T(f"hrm.home.greet.{part}").replace("{name}", first), "greet_key": f"hrm.home.greet.{part}",
             "date": f"{T(f'cal.dow.{d.weekday()}')} {d.day} {T(f'cal.mon.{d.month}')}"}
+
+
+# ---- the processes the ring does not draw ---------------------------------------------------------
+# process key -> (its list page, who may open that page)
+OTHER = {
+    "trv_travel": ("hrm_trv.travel", ("hrm_travel_view", "hrm_travel_manage")),
+    "p7a_appraisal": ("hrm_perf.appraisals", ("hrm_perf_view",)),
+    "p7a_training": ("hrm_learn.requests_list", ("hrm_learn_view",)),
+    "p23a_advance": ("hrm_pay.advances", ("hrm_payroll_view", "hrm_payroll_manage", "hrm_payroll_approve")),
+    "pf_comp_cycle": ("hrm_comp.cycles", ("hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve")),
+    "pf_exp_claim": ("hrm_expenses.queue", ("hrm_exp_view", "hrm_exp_manage", "hrm_exp_approve")),
+    "p8_er_case": ("hrm_er.cases", ("hrm_er_view", "hrm_er_manage", "hrm_er_approve")),
+    "p8_er_appeal": ("hrm_er.cases", ("hrm_er_view", "hrm_er_manage", "hrm_er_approve")),
+    "p9_campaign": ("hrm_engage.campaigns", ("hrm_engage_view",)),
+    "p9_policy": ("hrm_engage.policies_admin", ("hrm_engage_view",)),
+}
+
+
+def other_keys(user):
+    """The HR processes outside the nine mapped ones whose list this user may open."""
+    return [k for k, (_, perms) in OTHER.items() if user_has_permission(user, perms)]
+
+
+def other_open(user, n=None):
+    """[(process key, open cases, list endpoint)] of other_keys(). `n` = flowmap.step_counts() that covers them.
+    Counts are company-wide: call it for unscoped users only."""
+    keys = other_keys(user)
+    n = flowmap.step_counts(keys) if n is None else n
+    return [(k, n[k, None][0], OTHER[k][0]) for k in keys if n.get((k, None))]
 
 
 # ---- the ring -------------------------------------------------------------------------------------

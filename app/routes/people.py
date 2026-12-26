@@ -28,6 +28,7 @@ _MSG = {
     "insufficient_balance": "Not enough leave balance for that request.",
     "already_approved": "Already approved — the balance was deducted once.",
     "already_decided": "That request has already been decided.",
+    "self_approval": "You cannot decide your own leave.",
     "not_found": "Request not found.",
     "bad_action": "Unknown action.",
     "bad_smv": "SMV must be greater than zero.",

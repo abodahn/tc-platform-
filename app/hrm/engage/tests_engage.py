@@ -499,6 +499,14 @@ def run():
         check("anniversary: 29 Feb joiner celebrated on 28 Feb", feb and feb[0]["years"] == 3, feb)
         rows = E.my_notifications(U("e1"))
         check("notifications: HR rows for e1", rows and all(r["link"] for r in rows))
+        cx = get_db()
+        cx.execute("INSERT INTO notifications (severity, module, title, message, target_user, link, created_at) VALUES "
+                   "('info','hrm','Safety action done','HSE-1: action 7 is done',?,'/hr/me','2026-01-01')", (U("e1")["username"],))
+        cx.commit()
+        cx.close()
+        ar = [r["title"] + r["message"] for r in E.my_notifications(dict(U("e1"), lang_pref="ar"))]
+        check("notifications: the HR page speaks the reader's language, like the bell",
+              any("تم تنفيذ الإجراء 7" in t for t in ar), ar[:3])
         post(E1, "/hr/notifications/read")
         check("notifications: mark all read", not E.my_notifications(U("e1"), only_unread=True))
         hits = E.search_entities(U("hrm1"), "hr-att", "en")
@@ -583,11 +591,28 @@ def run():
               == (today + timedelta(days=14)).isoformat())
         check("policy: refresh is idempotent", E.refresh_audiences() == 0)
         a_no = q1("SELECT id FROM hrm_policy_acks WHERE version_id=? AND employee_id=?", (v3, emp["nouser"]))["id"]
-        check("policy: paper acknowledgement needs hrm_engage_manage", not E.acknowledge_paper(v3, a_no, U("fm"))[0])
+        check("policy: paper acknowledgement needs hrm_engage_manage", not E.acknowledge_paper(v3, [a_no], U("fm"))[0])
         post(H1, f"/hr/policies-admin/versions/{v3}/paper", {"ack_id": a_no})
         pa = q1("SELECT * FROM hrm_policy_acks WHERE id=?", (a_no,))
         check("policy: HR records a paper acknowledgement (audited)", pa["channel"] == "paper" and pa["acked_by"] == uid["hrm1"]
               and n_of("SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_eng_policy_ack_paper'") == 1)
+        # many at once: one audit line each, a line already signed keeps its first record
+        conn = get_db()
+        opened = [r["id"] for r in conn.execute("SELECT id FROM hrm_policy_acks WHERE version_id=? AND acknowledged_at "
+                                                "IS NULL ORDER BY id", (v3,)).fetchall()]
+        conn.close()
+        page = H1.get(f"/hr/policies-admin/versions/{v3}").get_data(as_text=True)
+        check("policy: one tick box per open line, one form", len(opened) >= 2 and page.count('name="ack_id"') == len(opened)
+              and page.count("/paper\"") == 1, (len(opened), page.count('name="ack_id"')))
+        n_a = n_of("SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_eng_policy_ack_paper'")
+        post(H1, f"/hr/policies-admin/versions/{v3}/paper", {})
+        check("policy: nobody ticked = nothing recorded", n_of("SELECT COUNT(*) AS n FROM hrm_policy_acks WHERE version_id=? "
+                                                             "AND acknowledged_at IS NULL", (v3,)) == len(opened))
+        post(H1, f"/hr/policies-admin/versions/{v3}/paper", {"ack_id": opened + [a_no, 999999]})
+        check("policy: the ticked people are recorded together, audited one by one",
+              n_of("SELECT COUNT(*) AS n FROM hrm_policy_acks WHERE version_id=? AND acknowledged_at IS NULL", (v3,)) == 0
+              and n_of("SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_eng_policy_ack_paper'") == n_a + len(opened)
+              and q1("SELECT acknowledged_at FROM hrm_policy_acks WHERE id=?", (a_no,))["acknowledged_at"] == pa["acknowledged_at"])
         AL.send_email_to = real_send
         # campaign that must be acknowledged
         ok, cack = E.campaign_save(MultiDict({"campaign_type": "benefits", "title_en": "Demo benefits enrolment",
@@ -702,6 +727,9 @@ def run():
             check(f"render employee {url}", r.status_code == 200, r.status_code)
         check("easy mode -> /hr/me?easy=1", "easy=1" in cli("e6").get("/hr/easy").headers.get("Location", ""))
         if today.day <= 28:
+            from flask import g, has_app_context
+            if has_app_context():           # one outer context here: g outlives a request, unlike on the server
+                g.pop("eng_widget", None)
             check("hub shows the celebrations widget", b"hrm.eng.cel.title" in H1.get("/hr/").data)
         E.campaign_submit(draft_c, U("hrm1"))
         r = H2.get("/hr/approvals")

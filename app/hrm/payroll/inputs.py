@@ -88,8 +88,11 @@ def stage(conn, period, source, filename, raw_rows, declared_total, user):
                                        required=("employee_code",), numeric=tuple(codes))
     res = importing.process_batch(raw_rows, profile)
     idem = hashlib.sha256(f"{period}|{source}|{res.checksum}".encode()).hexdigest()
-    if conn.execute("SELECT id FROM hrm_pay_batches WHERE idempotency_key=?", (idem,)).fetchone():
+    old = conn.execute("SELECT id, status FROM hrm_pay_batches WHERE idempotency_key=?", (idem,)).fetchone()
+    if old and old["status"] not in ("failed", "rejected", "void"):
         return None, "duplicate_batch"
+    if old:       # it never paid anything: the corrected month may take the same file again
+        conn.execute("UPDATE hrm_pay_batches SET idempotency_key=? WHERE id=?", (f"{idem}:{old['id']}", old["id"]))
     emp = {r["employee_code"]: r["id"] for r in conn.execute(
         "SELECT id, employee_code FROM prob_employees WHERE COALESCE(is_deleted,0)=0").fetchall()}
     rows, rejected, computed = [], len(res.rejected), Decimal("0")
@@ -155,6 +158,13 @@ def decide(conn, batch_id, decision, reason, user):
     if decision == "approve":
         if b["status"] != "staged":
             return "not_staged"
+        money = [c for c, (_, kind) in INPUT_CODES.items() if kind == "amount"]
+        mine = {bell.user_of_employee(conn, r["employee_id"]) for r in conn.execute(
+            "SELECT DISTINCT i.employee_id FROM hrm_pay_inputs i JOIN prob_employees p ON p.id=i.employee_id "
+            f"WHERE i.batch_id=? AND i.status='ok' AND p.user_id=? AND i.code IN ({','.join('?' * len(money))})",
+            (batch_id, user["id"], *money)).fetchall()}
+        if user["username"] in mine:
+            return "self_approval"                 # the sheet pays the checker: a colleague checks it
         new = "approved"
     elif decision == "reject":
         if b["status"] not in ("staged", "failed"):

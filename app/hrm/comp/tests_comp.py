@@ -7,6 +7,7 @@ Throw-away SQLite DB, synthetic demo data only (no real people, IDs or amounts).
 import os
 import sys
 import tempfile
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -150,6 +151,25 @@ def run():
               and "•••".encode() in r.data)
         r = cl["ct.hrm"].get("/hr/comp/bands")
         check("band page: HR manager sees the figures", r.status_code == 200 and b"7,000.00" in r.data)
+
+        class Counting:                                  # the same connection, counting its statements
+            n = 0
+
+            def execute(self, *a):
+                self.n += 1
+                return c.execute(*a)
+        q, one_by_one = Counting(), {}
+        stats = C.grade_stats(q, U("ct.hrm"))
+        for x in c.execute("SELECT id, grade_id FROM prob_employees WHERE COALESCE(is_deleted,0)=0 AND grade_id IS NOT "
+                           "NULL AND (employment_status='active' OR (employment_status IS NULL AND active=1))").fetchall():
+            basic = k.salary_on(c, x["id"], C.today()).get("basic")
+            if basic:
+                s1 = one_by_one.setdefault(x["grade_id"], {"n": 0, "below": 0, "in": 0, "above": 0, "no_band": 0})
+                s1["n"] += 1
+                s1[C.band_flag(C.band_on(c, x["grade_id"], C.today()), basic["amount"])] += 1
+        check("band page: the same counts as reading person by person", one_by_one and one_by_one
+              == {g: {a: v for a, v in s1.items() if a != "avg_cr"} for g, s1 in stats.items()}, (one_by_one, stats))
+        check("band page: a fixed number of queries, whatever the headcount", q.n <= 4, q.n)
 
         # ---- cycle 1: population, manager proposals, guideline ------------------------
         form = {"name": "Annual review", "period": "2027", "budget_pct": "8", "guide_min_pct": "3",
@@ -370,6 +390,29 @@ def run():
               t and C.act(U("ct.fm"), cid3, t["id"], "approve", "") == "hrm.comp.err.self_in_cycle", t)
         check("cancel: an in-approval cycle cannot be cancelled", C.cancel_cycle(U("ct.maker"), cid3, "x")[1]
               == "hrm.comp.err.state")
+
+        # ---- someone resigns after the draw --------------------------------------------
+        cyc = C._cycle(c, cid3)
+        full = C.cycle_detail(U("ct.hrm"), cid3)["summary"]
+        c.execute("INSERT INTO hrm_exits (employee_id, kind, lwd, status) VALUES (?, 'resignation', ?, 'in_progress')",
+                  (emp["CT-1"], cyc["effective_from"]))
+        c.commit()
+        check("leaver: still counted when the last day is the effective date or later",
+              emp["CT-1"] in {p["employee_id"] for p in C._live(c, cid3)})
+        c.execute("UPDATE hrm_exits SET lwd=? WHERE employee_id=?",
+                  ((date.fromisoformat(cyc["effective_from"]) - timedelta(days=1)).isoformat(), emp["CT-1"]))
+        c.commit()
+        d3 = C.cycle_detail(U("ct.hrm"), cid3)
+        gone = [p for p in d3["proposals"] if p["leaving"]]
+        check("leaver: out before the raise starts -> not counted in the total nor raised",
+              [p["employee_id"] for p in gone] == [emp["CT-1"]] and d3["summary"]["live"] == full["live"] - 1
+              and d3["summary"]["total_current"] == full["total_current"] - Decimal(gone[0]["current_basic"])
+              and emp["CT-1"] not in {p["employee_id"] for p in C._live(c, cid3)}, (gone, d3["summary"]))
+        check("leaver: a new draw leaves them out", emp["CT-1"] not in {r[0] for r in C.eligible(c, cyc)}
+              and emp["CT-2"] in {r[0] for r in C.eligible(c, cyc)})
+        check("leaver: the page says so", b"hrm.comp.cy.leaving" in cl["ct.hrm"].get(f"/hr/comp/cycles/{cid3}").data)
+        c.execute("DELETE FROM hrm_exits")
+        c.commit()
 
         # ---- cross-surface --------------------------------------------------------------
         check("search: HR finds the cycle by reference", any(x["url"] == f"/hr/comp/cycles/{cid}"

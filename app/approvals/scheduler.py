@@ -67,11 +67,17 @@ def _sweeps():
 
             # --- HR lane A: effective-dated job changes + contract expiry / reminders ---
             ("hrm_lifecycle", lambda: importlib.import_module("app.hrm.core.services").lifecycle_sweep()),
+            # ---- HR exits: a leaver's account closes the day after the last working day ----
+            ("hrm_exit_access", lambda: importlib.import_module("app.hrm.exit.services").access_sweep()),
             # --- lane B: HR daily attendance build (once per Cairo day; absences -> exceptions) ---
             ("hrm_time_daily_build",
              lambda: importlib.import_module("app.hrm.time.requests").run_daily_build()),
             # ---- HR lane D: day-90 probation-form reminder (P1.4) ----
             ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()),
+            # ---- HR workflow: steps nobody can take, late steps (once per Cairo day) ----
+            ("hrm_wf_overdue", lambda: importlib.import_module("app.hrm.workflow").daily_sweep()),
+            # ---- probation: due / overdue / stalled evaluations (once per day) ----
+            ("probation_reminders", lambda: importlib.import_module("app.probation.services").maybe_auto_scan()),
             # ---- HR lane J: sent / approved offers past valid_until -> expired ----
             ("hrm_offer_expiry", lambda: importlib.import_module("app.hrm.recruit.extras_j").expire_offers_sweep()),
             # ---- HR lane E: certificate expiry bells (30 days before + lapsed; once per key) ----

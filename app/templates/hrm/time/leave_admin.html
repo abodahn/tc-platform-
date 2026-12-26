@@ -18,8 +18,9 @@
 {{ blocked('hrm.leave.adm.blocked', 'The Egyptian leave types, day counts and entitlement days here are placeholders. Nothing blocked is used until an HR manager confirms it.') }}
 {% endif %}
 
+{% if can_approve and not can_manage %}<p class="note muted" style="font-size:14px" data-i18n="hrm.time.ta_only">Rules are entered by the Time and Attendance officer. The HR manager confirms them.</p>{% endif %}
 <div class="tabs" role="tablist">
-  {% for t, label in [('types', 'Leave types'), ('rules', 'Entitlement rules'), ('calendar', 'Calendar & holidays'), ('accrual', 'Yearly accrual'), ('ledger', 'Ledger')] %}
+  {% for t, label in [('types', 'Leave types'), ('rules', 'Entitlement rules'), ('calendar', 'Calendar & holidays'), ('accrual', 'Yearly accrual'), ('collective', 'Collective leave'), ('ledger', 'Ledger')] %}
   <a role="tab" class="{{ 'on' if tab == t }}" aria-selected="{{ 'true' if tab == t else 'false' }}" href="{{ url_for('hrm_time.leave_admin', tab=t) }}" data-i18n="hrm.leave.adm.tab_{{ t }}">{{ label }}</a>
   {% endfor %}
 </div>
@@ -52,6 +53,24 @@
       </form>
     </details>
     {% endfor %}
+    {% if can_manage %}
+    <details class="more"><summary data-i18n="hrm.leave.adm.new_type">Add a leave type</summary>
+      <form method="post" action="{{ url_for('hrm_time.leave_type_save') }}" style="padding-bottom:14px">{{ csrf() }}
+        <div class="forms">
+          <div class="field"><label for="nt-e" data-i18n="hrm.time.ros.name_en">Name (English)</label><input id="nt-e" name="name_en" maxlength="80" required></div>
+          <div class="field"><label for="nt-a" data-i18n="hrm.time.ros.name_ar">Name (Arabic)</label><input id="nt-a" name="name_ar" dir="rtl" maxlength="80"></div>
+          <div class="field"><label for="nt-t" data-i18n="hrm.time.ros.name_tr">Name (Turkish)</label><input id="nt-t" name="name_tr" maxlength="80"></div>
+          <div class="field"><label for="nt-b" data-i18n="hrm.leave.adm.basis">Counts</label><select id="nt-b" name="count_basis">
+            <option value="working" data-i18n="hrm.leave.adm.working">Working days</option><option value="calendar" data-i18n="hrm.leave.adm.calendar">Calendar days</option></select></div>
+          <div class="field"><label for="nt-m" data-i18n="hrm.leave.adm.max">Most days per request</label><input id="nt-m" name="max_days_per_request" inputmode="decimal" maxlength="10" data-i18n-ph="hrm.time.set.unset" placeholder="Not set"></div>
+          <div class="field"><label class="flex gap center"><input type="checkbox" name="is_paid" value="1"> <span data-i18n="hrm.leave.adm.paid">Paid</span></label>
+            <label class="flex gap center"><input type="checkbox" name="balance_tracked" value="1"> <span data-i18n="hrm.leave.adm.tracked">Uses a balance</span></label>
+            <label class="flex gap center"><input type="checkbox" name="requires_document" value="1"> <span data-i18n="hrm.leave.adm.document">Needs a document</span></label></div>
+        </div>
+        <div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.leave.adm.new_type_btn">Add (needs HR manager confirmation)</button></div>
+        <p class="muted-s" data-i18n="hrm.leave.adm.max_note">With no limit a request may cover up to 365 days; a longer leave (childcare, military service) needs its limit typed here.</p>
+      </form></details>
+    {% endif %}
     <p class="muted-s" data-i18n="hrm.leave.adm.types_note">Saving a type puts it back to “needs confirmation”.</p>
   </div>
 </div>
@@ -74,7 +93,7 @@
       <p class="muted-s" data-i18n="hrm.leave.adm.open_decisions">Casual leave: taken from the annual balance or on top of it? Maternity and Hajj are per event / once in service and are never accrued. The first-year rule (leave after 6 months of service), the age-50 band and pro-rating for a mid-year hire are not modelled yet: today a confirmed band is granted in full on 1 January or the hire date.</p></div>
     <table class="tbl" data-lv-key="hrt-rules">
       <thead><tr><th data-i18n="hrm.time.col.type">Type</th><th data-i18n="hrm.leave.adm.service">Service (months)</th>
-        <th data-i18n="hrm.time.col.days">Days</th><th data-i18n="hrm.leave.adm.effective">In force</th><th data-i18n="hrm.time.col.status">Status</th><th data-lv-label="Action"></th></tr></thead>
+        <th data-i18n="hrm.time.col.days">Days</th><th data-i18n="hrm.leave.adm.effective">In force</th><th data-i18n="hrm.time.col.status">Status</th><th data-i18n="hrm.pay.c.action">Action</th></tr></thead>
       <tbody>
       {% for r in rules %}
       <tr><td data-lv-primary>{{ lname(types.get(r.leave_type), r.leave_type) }}</td>
@@ -168,6 +187,7 @@
       <div class="kpi"><b>{{ run.blocked_rules }}</b><span data-i18n="hrm.leave.adm.r_blocked">Rules waiting for confirmation</span></div>
     </div>
     <ul class="tl mt-4">{% for l in run.lines[:100] %}<li>{{ l.employee.employee_code }} · {{ l.employee.employee_name }} · {{ lname(types.get(l.leave_type), l.leave_type) }} · +{{ l.days|string|replace('.000', '') }}</li>{% endfor %}</ul>
+    {% if run.granted > 100 %}<p class="muted-s"><span data-i18n="hrm.time.per.gaps_more">Showing the first people only:</span> <bdi dir="ltr">100 / {{ run.granted }}</bdi></p>{% endif %}
     {% endif %}
   </div>
 </div>
@@ -185,6 +205,64 @@
     {% endif %}
   </div>
 </div>
+
+{% elif tab == 'collective' %}
+{% set A = request.args %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.adm.tab_collective">Collective leave</h3></div>
+  <div class="panel-pad">
+    <p data-i18n="hrm.leave.col.note">For a shutdown: the same leave for a department or for everybody, taken from each person's balance. See first who gets it and who is left out, then book it.</p>
+    {% if A.get('booked') is not none and not coll %}<div class="kpis"><div class="kpi"><b>{{ A.get('booked')|int }}</b><span data-i18n="hrm.leave.col.booked">People booked</span></div>
+      <div class="kpi"><b>{{ A.get('left')|int }}</b><span data-i18n="hrm.leave.col.left_out">People left out</span></div></div>{% endif %}
+    {% if not can_approve %}<p class="muted" data-i18n="hrm.leave.col.need_approve">Only the HR manager can book leave for many people at once.</p>
+    {% elif not coll_types %}<p class="muted" data-i18n="hrm.leave.col.no_type">No confirmed leave type with a balance yet. Confirm one on the Leave types tab first.</p>
+    {% else %}
+    <form method="get" action="{{ url_for('hrm_time.leave_admin') }}" class="forms"><input type="hidden" name="tab" value="collective">
+      <div class="field"><label for="cl-t" data-i18n="hrm.time.col.type">Type</label><select id="cl-t" name="leave_type">{% for t in coll_types %}<option value="{{ t.code }}" {{ 'selected' if t.code == A.get('leave_type') }} data-loc-en="{{ t.name_en }}" data-loc-ar="{{ t.name_ar or t.name_en }}" data-loc-tr="{{ t.name_tr or t.name_en }}">{{ t.name_en }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="cl-f" data-i18n="hrm.time.col.from">From</label><input id="cl-f" type="date" name="from_date" required value="{{ A.get('from_date', '') }}"></div>
+      <div class="field"><label for="cl-e" data-i18n="hrm.time.col.to">To</label><input id="cl-e" type="date" name="to_date" required value="{{ A.get('to_date', '') }}"></div>
+      <div class="field"><label for="cl-d" data-i18n="hrm.time.col.department">Department</label><select id="cl-d" name="dept"><option value="" data-i18n="hrm.time.all">All</option>{% for x in depts %}<option value="{{ x }}" {{ 'selected' if x == A.get('dept') }}>{{ x }}</option>{% endfor %}</select></div>
+      <div class="field"><button class="btn btn-ghost" data-i18n="hrm.leave.adm.preview">Preview</button></div>
+    </form>
+    {% if coll %}
+    <div class="kpis mt-4">
+      <div class="kpi"><b>{{ coll.people|length }}</b><span data-i18n="hrm.leave.col.gets">People who get it</span></div>
+      <div class="kpi"><b>{{ coll.days }}</b><span data-i18n="hrm.leave.col.days_each">Days from each balance</span></div>
+      <div class="kpi"><b>{{ coll.skip|length }}</b><span data-i18n="hrm.leave.col.left_out">People left out</span></div>
+    </div>
+    {% if coll.skip %}
+    <h4 class="mt-4" data-i18n="hrm.leave.col.left_out">People left out</h4>
+    <ul class="tl">{% for s in coll.skip %}<li><b>{{ s.e.employee_code }} · {{ s.e.employee_name }}</b><span class="muted-s"><span data-i18n="hrm.leave.col.why_{{ s.why }}">{{ {'own': 'Your own leave: send it as a normal request', 'not_employed': 'Not employed on all of these days', 'overlap': 'Already has leave or a request on these days', 'trip': 'On a booked business trip on these days', 'balance': 'Not enough balance'}[s.why] }}</span>{% if s.left is not none %} (<bdi dir="ltr">{{ s.left|string|replace('.000', '') }}</bdi>){% endif %}</span></li>{% endfor %}</ul>{% endif %}
+    {% if coll.people %}
+    <details class="more"><summary data-i18n="hrm.leave.col.gets">People who get it</summary>
+      <ul class="tl">{% for e in coll.people %}<li>{{ e.employee_code }} · {{ e.employee_name }}</li>{% endfor %}</ul></details>
+    <form method="post" action="{{ url_for('hrm_time.collective_leave') }}" class="mt-4">{{ csrf() }}
+      {% for x in ('leave_type', 'from_date', 'to_date', 'dept') %}<input type="hidden" name="{{ x }}" value="{{ A.get(x, '') }}">{% endfor %}
+      <div class="field"><label for="cl-r" data-i18n="hrm.time.new.reason">Reason</label><input id="cl-r" name="reason" maxlength="1000" required></div>
+      <div class="acts"><button class="btn btn-primary" data-i18n="hrm.leave.col.book">Book it for these people</button></div>
+      <p class="muted-s" data-i18n="hrm.leave.col.book_note">Each person gets an approved leave and is told. Balances are checked again when you book. Time &amp; Attendance can still withdraw it for one person.</p>
+    </form>{% endif %}
+    {% endif %}
+    {% endif %}
+  </div>
+</div>
+{% if can_approve and (booked or A.get('back') is not none) %}
+<div class="panel mt-4" id="booked">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.col.list">Collective leaves booked</h3><span class="badge-count">{{ booked|length }}</span></div>
+  <div class="panel-pad">
+    {% if A.get('back') is not none %}<div class="kpis"><div class="kpi"><b>{{ A.get('back')|int(0) }}</b><span data-i18n="hrm.leave.col.withdrawn">People whose days came back</span></div>
+      <div class="kpi"><b>{{ A.get('kept')|int(0) }}</b><span data-i18n="hrm.leave.col.kept">People who keep it (closed month, or your own leave)</span></div></div>{% endif %}
+    <ul class="tl">{% for b in booked %}<li><b>{{ lname(types.get(b.leave_type), b.leave_type) }} · <bdi dir="ltr">{{ b.from_date }}{% if b.to_date != b.from_date %} → {{ b.to_date }}{% endif %}</bdi></b>
+      <span class="muted-s">{{ b.n }} <span data-i18n="hrm.leave.col.people">people</span>{% if b.reason %} · {{ b.reason|ut }}{% endif %}</span>
+      <details class="more"><summary data-i18n="hrm.leave.col.withdraw_all">Withdraw it for everybody</summary>
+      <form method="post" action="{{ url_for('hrm_time.collective_withdraw') }}" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('hrm.leave.col.withdraw_ask')) || 'Withdraw this leave for everybody who still has it?')">{{ csrf() }}<input type="hidden" name="id" value="{{ b.id }}">
+        <p class="muted-s" data-i18n="hrm.leave.col.withdraw_note">Everyone gets the days back and is told. Days already past are judged by the clock again: whoever did not come is absent. Closed months stay as they are.</p>
+        <div class="field"><label for="cw-{{ b.id }}" data-i18n="hrm.time.new.reason">Reason</label><input id="cw-{{ b.id }}" name="reason" maxlength="500" required></div>
+        <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.leave.col.withdraw_all">Withdraw it for everybody</button></div>
+      </form></details></li>{% endfor %}</ul>
+  </div>
+</div>
+{% endif %}
 
 {% else %}
 <div class="panel">

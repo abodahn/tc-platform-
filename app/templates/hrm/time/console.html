@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hrm/time/_m.html" import css, tag, req_label, csrf with context %}
+{% from "hrm/time/_m.html" import css, tag, req_label, csrf, pager with context %}
 {% from "_views.html" import lv_head, lv_bar %}
 {% block title %}Attendance console{% endblock %}
 {% set back_parent = url_for('hrm.hub') %}
@@ -25,7 +25,11 @@
       {% for s in ('open', 'requested', 'justified', 'rejected', 'waived') %}<option value="{{ s }}" {{ 'selected' if f_status == s }} data-i18n="hrm.time.xs.{{ s }}">{{ s|capitalize }}</option>{% endfor %}</select></div>
     <div class="field"><label for="f-k" data-i18n="hrm.time.col.exception">Exception</label>
       <select id="f-k" name="kind"><option value="" data-i18n="hrm.time.all">All</option>
-      {% for s in ('late', 'early_leave', 'absence', 'missing_punch') %}<option value="{{ s }}" {{ 'selected' if f_kind == s }} data-i18n="hrm.time.exc.{{ s }}">{{ s|capitalize }}</option>{% endfor %}</select></div>
+      {% for s in kinds %}<option value="{{ s }}" {{ 'selected' if f_kind == s }} data-i18n="hrm.time.exc.{{ s }}">{{ s|capitalize }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="f-dp" data-i18n="hrm.time.col.department">Department</label>
+      <select id="f-dp" name="dept"><option value="" data-i18n="hrm.time.all">All</option>
+      {% for x in depts %}<option value="{{ x }}" {{ 'selected' if x == dept }}>{{ x }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="f-q" data-i18n="hrm.time.find">Name or code</label><input id="f-q" type="search" name="q" maxlength="80" value="{{ q }}"></div>
     <div class="field"><button class="btn btn-ghost" data-i18n="hrm.time.show">Show</button></div>
   </div>
 </form>
@@ -33,10 +37,23 @@
 {% if closed %}<div class="blocked mt-4" role="note"><b data-i18n="hrm.time.con.closed_t">Month closed</b> — <span data-i18n="hrm.time.con.closed">This month is frozen and handed to payroll; nothing in it can change.</span></div>{% endif %}
 
 <div class="kpis mt-4">
-  {% for s in ('present', 'late', 'absent', 'leave', 'off', 'holiday') %}
+  {% for s in ('present', 'late', 'absent', 'leave', 'mission', 'off', 'holiday') %}
   <div class="kpi"><b>{{ counts.get(s, 0) }}</b><span data-i18n="hrm.time.st.{{ s }}">{{ s|capitalize }}</span></div>
   {% endfor %}
+  <a class="kpi" href="{{ url_for('hrm_time.absent_in_row') }}" style="text-decoration:none;color:inherit"><b>{{ absent_n }}</b><span data-i18n="hrm.time.abs.title">Absent in a row</span></a>
 </div>
+
+{% if emps %}
+<form class="panel mt-4" method="get" action="{{ url_for('hrm_time.request_new') }}">
+  <div class="panel-head"><h3 data-i18n="hrm.time.con.enter">Enter a request for a worker</h3></div>
+  <div class="panel-pad forms">
+    <div class="field"><label for="en-e" data-i18n="hrm.time.col.employee">Employee</label><select id="en-e" name="employee_id" required><option value=""></option>
+      {% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+    <div class="field"><button class="btn btn-ghost" data-i18n="hrm.time.con.enter_btn">Continue</button></div>
+  </div>
+  <p class="muted-s panel-pad" style="padding-top:0" data-i18n="hrm.time.con.enter_note">For workers who do not sign in themselves. The direct manager still decides; whoever enters a request can never approve it.</p>
+</form>
+{% endif %}
 
 {% if can_manage %}
 <div class="panel mt-4">
@@ -53,17 +70,36 @@
 {% endif %}
 
 <div class="panel mt-4">
-  <div class="panel-head"><h3 data-i18n="hrm.time.con.exceptions">Exceptions (7 days to the date)</h3><span class="badge-count">{{ excs|length }}</span></div>
-  {% if excs %}{{ lv_bar('hrt-con-exc', saved=False) }}{% endif %}
+  <div class="panel-head"><h3 data-i18n="hrm.time.con.exceptions">Exceptions (7 days to the date)</h3><span class="badge-count">{{ excs.n }}</span></div>
+  {% if excs.n %}{{ lv_bar('hrt-con-exc', saved=False) }}{% endif %}
   <div class="panel-pad">
-    {% if excs %}
+    {% set bulk = can_manage and not closed and excs.rows|selectattr('status', 'in', ['open', 'rejected'])|list|length > 0 %}
+    {% if bulk %}
+    <form id="waive-many" method="post" action="{{ url_for('hrm_time.exceptions_waive') }}" data-lv-tableonly="hrt-con-exc">{{ csrf() }}
+      <input type="hidden" name="d" value="{{ d.isoformat() }}"><input type="hidden" name="status" value="{{ f_status }}"><input type="hidden" name="kind" value="{{ f_kind }}">
+      <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="dept" value="{{ dept }}"><input type="hidden" name="xp" value="{{ excs.p }}">
+      <div class="acts" style="align-items:center">
+        <label class="flex gap center" style="min-height:40px"><input type="checkbox" id="waive-all" style="width:22px;height:22px;min-height:0"> <span data-i18n="hrm.time.con.pick_shown">Select all shown</span></label>
+        <input name="reason" maxlength="500" required aria-label="Reason" data-i18n-ph="hrm.time.con.waive_reason" placeholder="Why it is cleared" style="flex:1 1 220px">
+        <button class="btn btn-primary" data-i18n="hrm.time.con.waive_picked">Waive the picked ones</button></div>
+      <p class="muted-s" data-i18n="hrm.time.con.waive_many_note">For a clock that was down or a bus that came late. If a gate list exists, import it as a punch file instead: it is the truer record.</p>
+    </form>
+    <script>
+    document.getElementById('waive-all').addEventListener('change', function () {
+      var on = this.checked;
+      document.querySelectorAll('input[name="xid"][form="waive-many"]').forEach(function (b) { b.checked = on && b.offsetParent !== null; });
+    });
+    </script>
+    {% endif %}
+    {% if excs.n %}
     <table class="tbl" data-lv-key="hrt-con-exc" data-lv-groups="kind|Exception|hrm.time.col.exception">
-      <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.date">Date</th>
+      <thead><tr>{% if bulk %}<th data-lv-label="Pick" data-lv-tableonly="hrt-con-exc"></th>{% endif %}<th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.date">Date</th>
         <th data-i18n="hrm.time.col.exception">Exception</th><th data-i18n="hrm.time.col.minutes">Minutes</th>
-        <th data-i18n="hrm.time.col.status">Status</th><th data-lv-label="Action"></th></tr></thead>
+        <th data-i18n="hrm.time.col.status">Status</th><th data-i18n="hrm.pay.c.action">Action</th></tr></thead>
       <tbody>
-      {% for x in excs %}
+      {% for x in excs.rows %}
       <tr data-lv-board="{{ x.status }}|{{ x.status }}|hrm.time.xs.{{ x.status }}" data-lv-group-kind="{{ x.kind }}|{{ x.kind }}|hrm.time.exc.{{ x.kind }}">
+        {% if bulk %}<td data-lv-tableonly="hrt-con-exc">{% if x.status in ('open', 'rejected') %}<input type="checkbox" name="xid" value="{{ x.id }}" form="waive-many" aria-label="Pick" style="width:22px;height:22px;min-height:0">{% endif %}</td>{% endif %}
         <td data-lv-primary>{{ x.employee_code }} · {{ x.employee_name }}</td><td>{{ x.work_date }}</td>
         <td>{{ tag('hrm.time.exc', x.kind) }}</td><td>{{ x.minutes or '—' }}</td><td>{{ tag('hrm.time.xs', x.status) }}</td>
         <td>{% if can_manage and x.status in ('open', 'rejected') and not closed %}
@@ -77,6 +113,7 @@
       {% endfor %}
       </tbody>
     </table>
+    {{ pager(excs) }}
     {% else %}<div class="muted" data-i18n="hrm.time.con.no_exc">No exceptions match.</div>{% endif %}
   </div>
 </div>
@@ -101,16 +138,16 @@
 </div>
 
 <div class="panel mt-4">
-  <div class="panel-head"><h3><span data-i18n="hrm.time.con.day">The day</span> · {{ d.isoformat() }}</h3><span class="badge-count">{{ days|length }}</span></div>
-  {% if days %}{{ lv_bar('hrt-con-days', saved=False) }}{% endif %}
+  <div class="panel-head"><h3><span data-i18n="hrm.time.con.day">The day</span> · {{ d.isoformat() }}</h3><span class="badge-count">{{ days.n }}</span></div>
+  {% if days.n %}{{ lv_bar('hrt-con-days', saved=False) }}{% endif %}
   <div class="panel-pad">
-    {% if days %}
+    {% if days.n %}
     <table class="tbl" data-lv-key="hrt-con-days">
       <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.status">Status</th>
         <th data-i18n="hrm.time.col.in">In</th><th data-i18n="hrm.time.col.out">Out</th><th data-i18n="hrm.time.col.late">Late (min)</th>
         <th data-i18n="hrm.time.col.early">Early (min)</th><th data-i18n="hrm.time.col.source">Source</th></tr></thead>
       <tbody>
-      {% for a in days %}
+      {% for a in days.rows %}
       <tr data-lv-board="{{ a.status }}|{{ a.status }}|hrm.time.st.{{ a.status }}"><td data-lv-primary>{{ a.employee_code }} · {{ a.employee_name }}</td><td>{{ tag('hrm.time.st', a.status) }}</td>
         <td><bdi dir="ltr">{{ a.check_in or '—' }}</bdi></td><td><bdi dir="ltr">{{ a.check_out or '—' }}</bdi></td>
         <td>{{ a.late_minutes or 0 }}</td><td>{{ a.early_minutes or 0 }}</td>
@@ -118,6 +155,8 @@
       {% endfor %}
       </tbody>
     </table>
+    {{ pager(days) }}
+    {% elif q or dept %}<div class="muted" data-i18n="hrm.time.con.no_match">Nobody matches on this day.</div>
     {% else %}<div class="muted" data-i18n="hrm.time.con.no_days">This day has not been built yet.</div>{% endif %}
   </div>
 </div>

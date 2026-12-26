@@ -13,7 +13,7 @@
 {% macro pending(r, next_url) %}
 {% if r and r.pending %}
 <div class="muted" style="font-size:14px;margin-top:6px">
-  <span data-i18n="hrm.adm.pending">Scheduled</span>: <b dir="ltr">{{ r.pending.new_value or '—' }}</b>
+  {% if r.pending.status == 'to_confirm' %}<span data-i18n="hrm.core.rules.threshold_waiting">Waiting for the factory manager or the CEO</span>{% else %}<span data-i18n="hrm.adm.pending">Scheduled</span>{% endif %}: <b dir="ltr">{{ r.pending.new_value or '—' }}</b>
   <span data-i18n="hrm.adm.from">from</span> <span dir="ltr">{{ r.pending.effective_from }}</span>
   · {{ r.pending.requested_by }}
   {% if can_manage %}

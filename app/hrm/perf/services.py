@@ -20,12 +20,14 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.db import get_db, utcnow
 from app.hrm import workflow as wf
+from app.hrm import contracts as C_
 from app.hrm.core import services as S
 from app.hrm.recruit import common as RC
 from app.security import user_has_permission
 from app.services.reports import _cell
 
 PV, PM, PA = "hrm_perf_view", "hrm_perf_manage", "hrm_perf_approve"
+PX = "hrm_perf_appeal"          # factory manager: the appeals the HR manager may not decide themself
 PROCESS = "p7a_appraisal"
 STEPS = ("self_review", "manager_review", "calibration", "hr_signoff")
 STEP_STATUS = {"self_review": "self_review", "manager_review": "manager_review",
@@ -62,7 +64,7 @@ def _lang(user):
 
 
 def _dec(v):
-    s = str(v if v is not None else "").strip().replace(",", ".")
+    s = C_.western(v).strip().replace(",", ".")
     if not s:
         return None
     try:
@@ -164,6 +166,25 @@ def rating_label(cycle, v, lang="en"):
         if v is not None and int(s["v"]) == int(v):
             return s.get(lang) or s.get("en")
     return None
+
+
+def last_shared_rating(conn, employee_ids):
+    """{employee_id: {review_id, cycle, on, rating, label, max}}: the newest result the employee has seen
+    (shared, appealed or completed). Read-only facts for the raise and job-change pages: the caller shows a
+    row only to somebody who may open that review, and no pay is worked out from it."""
+    ids, out = sorted({int(x) for x in employee_ids if x}), {}
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for r in conn.execute(
+                "SELECT r.id, r.employee_id, r.final_rating, r.shared_at, c.name, c.scale_json FROM hrm_appr_reviews r "
+                "JOIN hrm_appr_cycles c ON c.id=r.cycle_id WHERE r.status IN ('shared','appealed','completed') AND "
+                f"r.final_rating IS NOT NULL AND r.employee_id IN ({','.join('?' * len(part))}) "
+                "ORDER BY COALESCE(r.shared_at, ''), r.id", part).fetchall():
+            cy = {"scale_json": r["scale_json"]}
+            out[r["employee_id"]] = {"review_id": r["id"], "cycle": r["name"], "on": r["shared_at"],
+                                     "rating": r["final_rating"], "max": scale_max(cy),
+                                     "label": {x: rating_label(cy, r["final_rating"], x) for x in ("en", "ar", "tr")}}
+    return out
 
 
 def _weighted(rows, rating_key):
@@ -628,6 +649,9 @@ def cycle_close(cid, user, cancel=False):
                                 (cid,)).fetchone()["n"]
             if busy:
                 return False, "hrm.perf.err.reviews_open"
+            if conn.execute("SELECT id FROM hrm_appr_reviews WHERE cycle_id=? AND status='shared' LIMIT 1",
+                            (cid,)).fetchone():       # closing now would take the right to appeal away
+                return False, "hrm.perf.err.reviews_unread"
             conn.execute("UPDATE hrm_appr_cycles SET status='closed', closed_by=?, closed_at=?, updated_at=? "
                          "WHERE id=?", (user["username"], now, now, cid))
         S.audit(conn, user, "hrm_perf_cycle_" + ("cancel" if cancel else "close"), f"cycle {cid}")
@@ -647,8 +671,26 @@ _RV_SQL = ("SELECT r.*, e.employee_code, e.employee_name, e.department, e.dept_i
            "LEFT JOIN prob_employees m ON m.id=r.manager_employee_id ")
 
 
+def _hr_conflict(conn, rv):
+    """True when an appeal decider (hrm_perf_approve) signed or managed this review, so cannot judge its appeal."""
+    for uid in {rv.get("manager_user_id"), rv.get("signed_by")} - {None}:
+        r = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        if r and can(dict(r), PA):
+            return True
+    return False
+
+
+def hears_appeal(conn, user, rv):
+    """The factory manager's way in: only an appealed review the HR manager is part of (or one he decided)."""
+    if not can(user, PX) or rv["status"] != "appealed" and rv.get("appeal_decided_by") != user["id"]:
+        return False
+    sql, params = S.dept_scope_sql(user, "e")
+    return user["id"] not in (rv.get("manager_user_id"), rv.get("signed_by")) and _hr_conflict(conn, rv) and bool(
+        conn.execute(f"SELECT 1 FROM prob_employees e WHERE e.id=? AND {sql}", [rv["employee_id"]] + params).fetchone())
+
+
 def review_access(conn, user, rv):
-    """'self' / 'manager' / 'hr' / None. Self first: an HR officer reads their own review as an employee."""
+    """'self' / 'manager' / 'hr' / 'appeal' / None. Self first: an HR officer reads their own review as an employee."""
     if not rv or not user:
         return None
     me = my_emp(conn, user)
@@ -656,9 +698,10 @@ def review_access(conn, user, rv):
         return "self"
     if me and (me == rv.get("manager_employee_id") or is_manager_of(conn, user, rv["employee_id"])):
         return "manager"
-    if hr_scope(conn, user, rv["employee_id"]):
+    if hr_scope(conn, user, rv["employee_id"]) or any(     # or a stand-in on the open step (engine backup / moved)
+            t["assignee_user_id"] == user["id"] or not can(user, PV) for t in my_tasks_on(user, rv.get("wf_instance_id"))):
         return "hr"
-    return None
+    return "appeal" if hears_appeal(conn, user, rv) else None
 
 
 def get_review(conn, rid, lang="en"):
@@ -985,20 +1028,52 @@ def review_cancel(rid, form, user):
             return False, "hrm.perf.err.locked"
         if not reason:
             return False, "hrm.perf.err.reason"
-        now = utcnow()
-        inst = rv.get("wf_instance_id") and wf._load(conn, rv["wf_instance_id"])
-        if inst and inst["status"] == "open":
-            conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'",
-                         (inst["id"],))
-            wf._close(conn, inst, "cancelled", "cancelled", user["username"], inst["current_step"])
-            wf._log(conn, inst["id"], "cancel_reason", user["username"], None, None, reason)
-        conn.execute("UPDATE hrm_appr_reviews SET status='cancelled', cancel_reason=?, cancelled_by=?, cancelled_at=?, "
-                     "updated_at=? WHERE id=?", (reason, user["id"], now, now, rid))
+        _withdraw(conn, rv, user, reason)
         S.audit(conn, user, "hrm_perf_review_cancel", f"review {rid}: {reason[:200]}")
         conn.commit()
         return True, rid
     finally:
         conn.close()
+
+
+def _withdraw(conn, rv, user, reason):
+    """Close the review's engine instance as cancelled and mark the review withdrawn (user may be None: system)."""
+    by, now = (user or {}).get("username") or "system", utcnow()
+    inst = rv["wf_instance_id"] and wf._load(conn, rv["wf_instance_id"])
+    if inst and inst["status"] == "open":
+        conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'", (inst["id"],))
+        wf._close(conn, inst, "cancelled", "cancelled", by, inst["current_step"])
+        wf._log(conn, inst["id"], "cancel_reason", by, None, None, reason)
+    conn.execute("UPDATE hrm_appr_reviews SET status='cancelled', cancel_reason=?, cancelled_by=?, cancelled_at=?, "
+                 "updated_at=? WHERE id=?", (reason, (user or {}).get("id"), now, now, rv["id"]))
+
+
+def exit_reviews(conn, emp_id, lwd, user, reason):
+    """A leaver's reviews (called by exit/people_close, the caller commits): one still being written is
+    withdrawn; one already shared keeps its result and stops waiting for a signature; an appeal stays for HR
+    to decide. -> what was closed."""
+    out, now = [], utcnow()
+    for r in conn.execute("SELECT id, status, wf_instance_id FROM hrm_appr_reviews WHERE employee_id=? AND status IN "
+                          "('self_review','manager_review','calibration','pending_signoff','shared') ORDER BY id",
+                          (emp_id,)).fetchall():
+        if r["status"] == "shared":
+            conn.execute("UPDATE hrm_appr_reviews SET status='completed', completed_at=?, updated_at=? WHERE id=?",
+                         (now, now, r["id"]))
+        else:
+            _withdraw(conn, dict(r), user, reason)
+        out.append(f"review {r['id']}: {r['status']} -> {'completed' if r['status'] == 'shared' else 'cancelled'}")
+    return out
+
+
+def exit_pips(conn, emp_id, lwd, user, reason):
+    """A leaver's open improvement plans end as cancelled. -> what was closed."""
+    out, now = [], utcnow()
+    for p in conn.execute("SELECT id, status FROM hrm_pips WHERE employee_id=? AND status IN ('draft','active') "
+                          "ORDER BY id", (emp_id,)).fetchall():
+        conn.execute("UPDATE hrm_pips SET status='cancelled', outcome_note=COALESCE(outcome_note, ?), closed_by=?, "
+                     "closed_at=?, updated_at=? WHERE id=?", (reason, (user or {}).get("id"), now, now, p["id"]))
+        out.append(f"improvement plan {p['id']}: {p['status']} -> cancelled")
+    return out
 
 
 def skip_self(rid, form, user):
@@ -1092,6 +1167,24 @@ def acknowledge(rid, form, user):
         conn.close()
 
 
+def appeal_days():
+    """hrm_settings perf.appeal_days: days after the acknowledgement an appeal may be raised; None = not set."""
+    return _int(S.setting("perf.appeal_days"), 1, 365)
+
+
+def appeal_window(rv):
+    """None when the employee may appeal now, else the reason key. With no number of days set by HR the old rule
+    stays: only while the cycle is open."""
+    if rv["status"] != "completed" or not rv.get("ack_kind") or rv.get("appeal_status"):
+        return "hrm.perf.err.no_appeal"
+    n = appeal_days()
+    if n is None:
+        return None if rv["cycle_status"] == "open" else "hrm.perf.err.cycle_closed"
+    from app.timefmt import local
+    last = date.fromisoformat(local(rv["ack_at"], 10, clt=False)) + timedelta(days=n)
+    return None if S.today() <= last else "hrm.perf.err.appeal_late"
+
+
 def appeal(rid, form, user):
     grounds = _txt(form.get("grounds"), 4000)
     conn = get_db()
@@ -1102,18 +1195,18 @@ def appeal(rid, form, user):
         if level != "self":
             return False, "hrm.perf.err.forbidden"
         # HR package order: acknowledged (or refusal recorded) -> appealed -> completed
-        if rv["status"] != "completed" or not rv.get("ack_kind") or rv.get("appeal_status"):
-            return False, "hrm.perf.err.no_appeal"
-        if rv["cycle_status"] != "open":
-            return False, "hrm.perf.err.cycle_closed"
+        shut = appeal_window(rv)
+        if shut:
+            return False, shut
         if not grounds:
             return False, "hrm.perf.err.grounds"
         now = utcnow()
         conn.execute("UPDATE hrm_appr_reviews SET appeal_status='raised', appeal_grounds=?, appeal_at=?, "
                      "status='appealed', updated_at=? WHERE id=?", (grounds, now, now, rid))
         S.audit(conn, user, "hrm_perf_appeal", f"review {rid}")
-        for u in _users_with(conn, PA):
-            if u["id"] != user["id"] and hr_scope(conn, u, rv["employee_id"]):
+        rv["status"] = "appealed"
+        for u in _users_with(conn, (PA, PX)):
+            if u["id"] != user["id"] and may_decide(conn, u, rv):      # ring only who can act on it
                 S.bell(conn, "Appraisal appeal", f"{rv['employee_code']} appealed their review",
                        f"/hr/perf/appraisals/{rid}", ext_key=f"hrm:perf:appeal:{rid}:{u['username']}",
                        target_user=u["username"])
@@ -1130,7 +1223,7 @@ def appeal_decide(rid, form, user):
         rv, level = _load_for(conn, rid, user)
         if not rv:
             return False, "hrm.perf.err.not_found"
-        if level != "hr" or not can(user, PA):
+        if level not in ("hr", "appeal") or not (can(user, PA) or hears_appeal(conn, user, rv)):
             return False, "hrm.perf.err.forbidden"
         if rv["status"] != "appealed":
             return False, "hrm.perf.err.no_appeal"
@@ -1154,6 +1247,12 @@ def appeal_decide(rid, form, user):
         return True, rid
     finally:
         conn.close()
+
+
+def may_decide(conn, user, rv):
+    """Who may decide this open appeal (the same rules as appeal_decide)."""
+    return (rv["status"] == "appealed" and user["id"] not in (rv.get("manager_user_id"), rv.get("signed_by"))
+            and review_access(conn, user, rv) in ("hr", "appeal") and (can(user, PA) or hears_appeal(conn, user, rv)))
 
 
 def _users_with(conn, perm):
@@ -1326,6 +1425,8 @@ def pip_create(form, user):
             return False, "hrm.perf.err.not_found"
         if my_emp(conn, user) == emp_id:
             return False, "hrm.perf.err.forbidden"
+        if not conn.execute(f"SELECT 1 FROM prob_employees e WHERE e.id=? AND {S.ACTIVE_SQL}", (emp_id,)).fetchone():
+            return False, "hrm.perf.err.not_active"
         if not (is_manager_of(conn, user, emp_id) or (can(user, PM) and hr_scope(conn, user, emp_id))):
             return False, "hrm.perf.err.forbidden"
         if conn.execute("SELECT id FROM hrm_pips WHERE employee_id=? AND status IN ('draft','active')",
@@ -1402,6 +1503,12 @@ def pip_action(pid, action, form, user):
                              "updated_at=? WHERE id=?", (out, note, user["id"], now, now, pid))
                 _bell_user(conn, p["emp_user_id"], "Performance improvement plan closed",
                            "Your performance improvement plan was closed", "/hr/me/reviews", f"hrm:perf:pipoff:{pid}")
+                if out == "failed":           # somebody in HR decides what follows; the closer already knows
+                    for u in _users_with(conn, (PM, PA)):
+                        if u["id"] not in (user["id"], p["emp_user_id"]) and hr_scope(conn, u, p["employee_id"]):
+                            S.bell(conn, "Improvement plan failed", f"{p['ref']} closed as failed: decide the next step",
+                                   f"/hr/perf/pips/{pid}", ext_key=f"hrm:perf:pipfail:{pid}:{u['username']}",
+                                   target_user=u["username"])
         elif action == "cancel":
             if p["status"] not in ("draft", "active") or not hr:
                 return False, "hrm.perf.err.forbidden"
@@ -1476,7 +1583,7 @@ def lifecycle_list(user, f, limit=300):
 
 # Lifecycle milestone cases (HR package lifecycle scan): one case per employee, type and milestone
 # date inside the lead window, the owners belled once, escalated once past the date, decision recorded.
-LC_DECISIONS = {"probation": ("confirm", "extend", "terminate"), "contract": ("renew", "not_renew", "extend")}
+LC_DECISIONS = {"contract": ("renew", "not_renew", "extend")}
 
 
 def lc_sweep():
@@ -1487,7 +1594,9 @@ def lc_sweep():
     try:
         found = [("probation", r["id"], r["d"], None) for r in conn.execute(
             f"SELECT e.id, e.probation_end_date AS d FROM prob_employees e WHERE {S.ACTIVE_SQL} AND "
-            "COALESCE(e.is_deleted,0)=0 AND e.probation_end_date BETWEEN ? AND ?",
+            "COALESCE(e.is_deleted,0)=0 AND e.probation_end_date BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM "
+            "prob_cases pc WHERE pc.employee_id=e.id AND pc.status IN ('approved','rejected') AND "
+            "pc.probation_end_date=e.probation_end_date)",        # decided early: nothing is due
             (today.isoformat(), (today + timedelta(days=LC_DUE["probation"])).isoformat()))]
         try:
             found += [("contract", r["employee_id"], r["end_date"], r["id"]) for r in conn.execute(
@@ -1507,7 +1616,8 @@ def lc_sweep():
             e = _emp(conn, emp_id) or {}
             msg = f"{e.get('employee_code', '')} · {kind} · {d}"
             mgr_uid = wf._manager_of(conn, emp_id)
-            _bell_user(conn, mgr_uid, "Lifecycle decision due", msg, "/hr/perf/lifecycle", f"hrm:perf:lc:{cid}")
+            _bell_user(conn, mgr_uid, "Lifecycle decision due", msg,       # the manager's own pages: the console is HR's
+                       "/hr/probation/mine" if kind == "probation" else "/hr/team", f"hrm:perf:lc:{cid}")
             for u in _users_with(conn, PM):
                 if u["id"] != mgr_uid and hr_scope(conn, u, emp_id):
                     _bell_user(conn, u["id"], "Lifecycle decision due", msg, "/hr/perf/lifecycle", f"hrm:perf:lc:{cid}")
@@ -1536,7 +1646,9 @@ def lc_cases(user, open_only=True):
     try:
         sql, params = S.dept_scope_sql(user, "e")
         return [dict(r) for r in conn.execute(
-            "SELECT c.*, e.employee_code, e.employee_name, e.department, u.full_name AS decided_name FROM hrm_lc_cases c "
+            "SELECT c.*, e.employee_code, e.employee_name, e.department, u.full_name AS decided_name, (SELECT MAX(pc.id) "
+            "FROM prob_cases pc WHERE pc.employee_id=c.employee_id AND COALESCE(pc.is_deleted,0)=0 AND "
+            "pc.status<>'cancelled') AS prob_case_id FROM hrm_lc_cases c "
             "JOIN prob_employees e ON e.id=c.employee_id LEFT JOIN users u ON u.id=c.decided_by WHERE " + sql
             + (" AND c.status IN ('open','escalated')" if open_only else "")
             + " ORDER BY c.milestone_date, c.id LIMIT 300", params)]
@@ -1546,8 +1658,8 @@ def lc_cases(user, open_only=True):
 
 def lc_decide(case_id, form, user):
     """HR (hrm_perf_manage, in scope, never about themself) records the milestone decision. The
-    contract itself is renewed or ended on the employee's contracts tab (lane A), probation in
-    the probation module: this is the owner's decision record."""
+    contract itself is renewed or ended on the employee's contracts tab (lane A). A probation milestone
+    is only shown here: the probation case decides it (app/probation/services._follow)."""
     conn = get_db()
     try:
         c = conn.execute("SELECT * FROM hrm_lc_cases WHERE id=?", (case_id,)).fetchone()
@@ -1557,6 +1669,8 @@ def lc_decide(case_id, form, user):
             return False, "hrm.perf.err.forbidden"
         if c["status"] not in ("open", "escalated"):
             return False, "hrm.perf.err.locked"
+        if c["case_type"] == "probation":       # decided once, on the /hr/probation case; that closes this one
+            return False, "hrm.perf.err.probation_case"
         dec = form.get("decision")
         if dec not in LC_DECISIONS.get(c["case_type"], ()):
             return False, "hrm.perf.err.decision"
@@ -1584,8 +1698,13 @@ def timeline(user, emp_id):
     conn = get_db()
     try:
         e = _emp(conn, emp_id)
-        if not e or not lifecycle_access(conn, user, emp_id):
+        lvl = e and lifecycle_access(conn, user, emp_id)
+        if not lvl:
             return None, []
+        from app.probation.services import can_view_case
+
+        def sees(*perms):                    # a link only where its page opens for this reader
+            return lvl == "manager" or can(user, perms)
         amounts = can(user, "hrm_pay_amounts_view")
         ev = []
 
@@ -1604,14 +1723,16 @@ def timeline(user, emp_id):
 
         for r in rows("SELECT kind, effective_date, ref FROM hrm_employee_events WHERE employee_id=? ORDER BY id", emp_id):
             add(r["effective_date"], "event_" + r["kind"], r["ref"] or "")
-        for r in rows("SELECT id, case_no, probation_start_date, probation_end_date, status, final_outcome FROM "
-                      "prob_cases WHERE employee_id=? AND COALESCE(is_deleted,0)=0", emp_id):
-            add(r["probation_start_date"], "probation_start", r["case_no"], f"/hr/probation/cases/{r['id']}")
-            add(r["probation_end_date"], "probation_end", r["case_no"], f"/hr/probation/cases/{r['id']}",
-                r["final_outcome"] or r["status"])
+        for r in rows("SELECT id, employee_id, case_no, probation_start_date, probation_end_date, status, final_outcome, department, "
+                      "section, direct_manager, section_head FROM prob_cases WHERE employee_id=? AND COALESCE(is_deleted,0)=0",
+                      emp_id):
+            url = f"/hr/probation/cases/{r['id']}" if can_view_case(user, dict(r, employee=e)) else None
+            add(r["probation_start_date"], "probation_start", r["case_no"], url)
+            add(r["probation_end_date"], "probation_end", r["case_no"], url, r["final_outcome"] or r["status"])
         for r in rows("SELECT id, ref, start_date, day90_date, outcome, status FROM hrm_onb_plans WHERE employee_id=?",
                       emp_id):
-            add(r["start_date"], "onboarding", r["ref"], f"/hr/onboarding/plans/{r['id']}", r["outcome"] or r["status"])
+            add(r["start_date"], "onboarding", r["ref"], f"/hr/onboarding/plans/{r['id']}" if sees("hrm_onboard_view") else None,
+                r["outcome"] or r["status"])
         for r in rows("SELECT contract_no, contract_type, start_date, end_date, status FROM hrm_contracts WHERE "
                       "employee_id=? ORDER BY seq", emp_id):
             add(r["start_date"], "contract_start", f"{r['contract_no'] or ''} {r['contract_type']}".strip(), None,
@@ -1619,7 +1740,8 @@ def timeline(user, emp_id):
             add(r["end_date"], "contract_end", r["contract_no"] or "", None, r["status"])
         for r in rows("SELECT id, kind, effective_date, status, change_pct FROM hrm_changes WHERE employee_id=?", emp_id):
             add(r["effective_date"], "change_" + r["kind"], (f"{r['change_pct']}%" if amounts and r["change_pct"] else ""),
-                f"/hr/changes/{r['id']}", r["status"])
+                f"/hr/changes/{r['id']}" if sees("hrm_changes_view", "hrm_changes_manage", "hrm_changes_approve") else None,
+                r["status"])
         for r in rows("SELECT r.id, r.status, r.final_rating, r.shared_at, r.created_at, c.name, c.scale_json, "
                       "c.period_to FROM hrm_appr_reviews r JOIN hrm_appr_cycles c ON c.id=r.cycle_id "
                       "WHERE r.employee_id=? AND r.status!='cancelled'", emp_id):
@@ -1633,7 +1755,8 @@ def timeline(user, emp_id):
                       "c.id=n.course_id WHERE n.employee_id=? AND n.status='completed'", emp_id):
             add((r["completed_at"] or "")[:10], "training", f"{r['code']} {r['title_en']}")
         for r in rows("SELECT id, kind, notice_date, lwd, status FROM hrm_exits WHERE employee_id=?", emp_id):
-            add(r["lwd"] or r["notice_date"], "exit", r["kind"], f"/hr/exits/{r['id']}", r["status"])
+            add(r["lwd"] or r["notice_date"], "exit", r["kind"],
+                f"/hr/exits/{r['id']}" if sees("hrm_exit_view", "hrm_exit_manage") else None, r["status"])
         ev.sort(key=lambda x: (x["date"], x["kind"]))
         return e, ev
     finally:
@@ -1682,10 +1805,12 @@ def work_items(user):
                                   "p.start_date) < ?", (me, cut)):
                 out.append({"kind": "pip_checkin", "title": f"{r['ref']} · {r['employee_name']}",
                             "url": f"/hr/perf/pips/{r['id']}"})
-        if can(user, PA):
+        if can(user, (PA, PX)):
             sql, params = S.dept_scope_sql(user, "e")
-            for r in conn.execute("SELECT r.id, e.employee_name FROM hrm_appr_reviews r JOIN prob_employees e ON "
-                                  f"e.id=r.employee_id WHERE r.status='appealed' AND {sql} LIMIT 10", params):
+            rows = [dict(r) for r in conn.execute("SELECT r.*, e.employee_name FROM hrm_appr_reviews r JOIN "
+                                                  f"prob_employees e ON e.id=r.employee_id WHERE r.status='appealed' "
+                                                  f"AND {sql} ORDER BY r.appeal_at LIMIT 50", params)]
+            for r in [r for r in rows if may_decide(conn, user, r)][:10]:
                 out.append({"kind": "appeal", "title": r["employee_name"], "url": f"/hr/perf/appraisals/{r['id']}"})
         if can(user, PM):
             sql, params = S.dept_scope_sql(user, "e")

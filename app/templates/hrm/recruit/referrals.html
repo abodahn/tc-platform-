@@ -15,7 +15,7 @@
   <table class="tbl" data-lv-key="hrm-refs">
     <thead><tr><th data-i18n="hrm.rec.f.candidate">Candidate</th><th data-i18n="hrm.rec.ref.referrer">Referred by</th>
       <th data-i18n="hrm.rec.vac.one">Vacancy</th><th data-i18n="hrm.rec.f.status">Status</th>
-      {% if amt %}<th data-i18n="hrm.rec.ref.bonus">Bonus</th>{% endif %}<th data-i18n="hrm.rec.ref.payment">Payment</th><th data-lv-label="Actions"></th></tr></thead>
+      {% if amt %}<th data-i18n="hrm.rec.ref.bonus">Bonus</th>{% endif %}<th data-i18n="hrm.rec.ref.payment">Payment</th><th data-i18n="hrm.rec.f.actions">Actions</th></tr></thead>
     <tbody>{% for f in rows %}
       <tr data-lv-board="{{ f.status }}|{{ f.status }}|hrm.rec.st.{{ f.status }}">
         <td data-lv-primary><a href="{{ url_for('hrm_recruit.candidate', cid=f.candidate_id) }}">{{ f.cand_ref }} · {{ f.full_name }}</a></td>

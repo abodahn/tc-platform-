@@ -65,7 +65,8 @@ def run():
         c.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", (emp["AD-MGR"], emp["AD-EMP"]))
         uid = {}
         for un, role, code in (("ad.hrm", "hr_manager", None), ("ad.hradm", "hr_admin", None),
-                               ("ad.pers", "hr_personnel", None), ("ad.dep", "normal_user", "AD-DEP"),
+                               ("ad.pers", "hr_personnel", None), ("ad.dep", "factory_manager", "AD-DEP"),
+                               ("ad.part", "normal_user", None),
                                ("ad.dep2", "normal_user", None), ("ad.mgr", "normal_user", "AD-MGR"),
                                ("ad.emp", "normal_user", "AD-EMP"), ("ad.off", "normal_user", None),
                                ("ad.root", "admin", None)):
@@ -76,6 +77,7 @@ def run():
                 c.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (uid[un], emp[code]))
                 c.execute("UPDATE users SET hrm_link_verified=1 WHERE id=?", (uid[un],))
         c.execute("UPDATE users SET is_active=0 WHERE username='ad.off'")
+        c.execute("UPDATE users SET extra_perms='[\"hrm_time_approve\"]' WHERE username='ad.part'")
         c.commit()
         c.close()
 
@@ -182,8 +184,8 @@ def run():
 
         # ---- per-key permissions ----
         A = U("ad.hradm")
-        check("HR admin (no time approval) cannot change overtime rates",
-              AD.propose(A, "time.ot_rate.night", "2", D(0), "r")[1] == "hrm.adm.err.forbidden")
+        check("HR admin (no time approval) cannot change overtime rules",
+              AD.propose(A, "time.ot_min_minutes", "30", D(0), "r")[1] == "hrm.adm.err.forbidden")
         check("HR admin can change an analytics setting", AD.propose(A, "an.min_cell", "4", D(0), "r")[1] is None)
         check("HR manager (time approval) can change the HR leave threshold",
               AD.propose(H, "time.leave_hr_days", "5", D(0), "r")[1] is None)
@@ -238,6 +240,8 @@ def run():
         check("reason required", add("ad.hrm", to_user="ad.dep", reason=" ")[1] == "hrm.adm.err.reason")
         check("an employee cannot delegate someone else's approvals",
               add("ad.emp", from_user="ad.hrm", to_user="ad.dep")[1] == "hrm.adm.err.forbidden")
+        check("the HR manager's approvals never go to someone without approve rights",
+              add("ad.hrm", to_user="ad.mgr")[1] == "hrm.adm.err.cannot_carry", add("ad.hrm", to_user="ad.mgr"))
         did, err = add("ad.hrm", to_user="ad.dep")
         check("delegation saved", did and not err, err)
         check("delegate rung", bool(q("SELECT id FROM notifications WHERE ext_key=?", (f"hrm:deleg:{did}",))))
@@ -247,10 +251,23 @@ def run():
               add("ad.hradm", from_user="ad.hrm", to_user="ad.hradm")[1] == "hrm.adm.err.admin_to_self")
         check("approvals go only to an HR user",
               add("ad.hradm", from_user="ad.pers", to_user="ad.dep2")[1] == "hrm.adm.err.not_hr_user")
-        did2, err = add("ad.hradm", from_user="ad.pers", to_user="ad.dep")
+        did2, err = add("ad.hradm", from_user="ad.pers", to_user="ad.hrm")
         check("HR admin delegates on someone's behalf", did2 and not err, err)
         check("the delegator is rung too", bool(q("SELECT id FROM notifications WHERE ext_key=? AND target_user='ad.pers'",
                                                   (f"hrm:deleg:from:{did2}",))))
+
+        check("... the page says nothing is left behind for the stand-in desk", "hrm.adm.tk.left" not in page("ad.hrm", "/hr/tasks")[1])
+        # somebody with one of the HR manager's rights gets the steps of that right only, and the page says so
+        login("ad.hrm")
+        r = cli.post("/hr/tasks/delegations", follow_redirects=True, data={
+            "_csrf": "tok", "to_user": "ad.part", "start_date": D(0), "end_date": D(1), "reason": "Partly"})
+        body, conn = r.get_data(as_text=True), get_db()
+        carried, left = wf.lent_steps(conn, H, U("ad.part"))
+        conn.close()
+        check("a partial stand-in carries the steps of their own right only", carried == [("p22_request", "hr_review")]
+              and ("p24_job_change", "hr_manager") in left and ("trv_travel", "hr") in left, carried)
+        check("... and the page lists what is not handed over", "hrm.adm.msg.delegated_part" in body
+              and 'data-i18n="hrm.adm.tk.left"' in body and 'data-i18n="hrm.chg.step.hr_manager"' in body)
 
         # the delegation really moves the HR manager's step to the delegate
         mgr = U("ad.mgr")
@@ -261,10 +278,25 @@ def run():
         wf.act(mt[0]["id"], mgr, "approve")
         dt = [x for x in wf.pending_for(U("ad.dep")) if x["instance_id"] == inst]
         check("delegate sees the HR manager's step", len(dt) == 1 and dt[0]["step_key"] == "hr", dt)
+        check("... and the partial stand-in does not", not [x for x in wf.pending_for(U("ad.part")) if x["instance_id"] == inst]
+              and wf.act(dt[0]["id"], U("ad.part"), "approve")["error"] == "not_assignee")
         tasks, _ = AD.my_tasks(U("ad.dep"))
         mine = [x for x in tasks if x["instance_id"] == inst]
         check("my tasks marks it delegated with the trip link", mine and mine[0]["delegated"]
               and mine[0]["open_url"] == f"/hr/travel/{AD_rid}" and not mine[0]["record_only"], mine)
+        c0 = get_db()
+        c0.execute("INSERT INTO hrm_exits (reference, employee_id, kind, status) SELECT 'EX-ADM', MIN(id), 'resignation', 'completed' "
+                   "FROM prob_employees")
+        xid = c0.execute("SELECT id FROM hrm_exits WHERE reference='EX-ADM'").fetchone()["id"]
+        c0.execute("INSERT INTO hrm_wf_instances (process_key, version, definition_json, subject_type, subject_id, status, created_at) "
+                   "VALUES ('p25_exit', 1, '{}', 'exit', ?, 'completed', '2026-01-01')", (xid,))
+        for un in ("ad.dep", "ad.hrm"):
+            c0.execute("INSERT INTO hrm_wf_tasks (instance_id, step_key, status, decision, acted_by, acted_at, created_at) SELECT MAX(id), "
+                       "'final_settlement', 'done', 'approve', ?, ?, '2026-01-01' FROM hrm_wf_instances", (U(un)["id"], D(0) + " 08:00:00"))
+        c0.commit()
+        c0.close()
+        got = {un: [t["open_url"] for t in AD.my_tasks(U(un))[1] if t["process_key"] == "p25_exit"] for un in ("ad.dep", "ad.hrm")}
+        check("a finished exit step links to the exit only for who may open it", got == {"ad.dep": [None], "ad.hrm": [f"/hr/exits/{xid}"]}, got)
         s, body = page("ad.dep", "/hr/tasks")
         check("/hr/tasks renders the delegated step", s == 200 and f"/hr/travel/{AD_rid}" in body
               and "hrm.adm.tk.delegated" in body)
