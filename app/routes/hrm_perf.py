@@ -156,6 +156,21 @@ def template(tid):
     return render_template("hrm/perf/template.html", t=t, comps=comps, active="hrm_perf")
 
 
+@bp.route("/perf/templates/<int:tid>/form")
+@login_required
+@permission_required(PV)
+def template_form(tid):
+    """The form as the supervisor gets it after a scan, with nobody on it: to look at, try and print. Nothing is sent."""
+    conn = get_db()
+    try:
+        rv = P.blank_form(conn, tid)
+    finally:
+        conn.close()
+    if not rv:                                      # a general template has no paper form
+        return redirect(url_for("hrm_perf.template", tid=tid))
+    return render_template("hrm/perf/template_form.html", rv=rv, sh=P.sheet(rv, _u()), active="hrm_perf")
+
+
 # ---------------------------------------------------------------------- appraisals
 @bp.route("/perf/appraisals", methods=["GET", "POST"])
 @login_required

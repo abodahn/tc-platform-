@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% import "hrm/perf/_sheet.html" as p with context %}
+{#- HR's paper form with nobody on it: what a supervisor's scan opens. No form tag, so nothing can be sent. -#}
+{% block title %}{{ sh.title.name_en }}{% endblock %}
+{% set back_parent = url_for('hrm_perf.templates') %}
+{% block head %}{{ m.style() }}{{ p.style(True) }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head sh-no"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.tpl.eyebrow">Appraisal template</div>
+  <h1>{{ m.tx(sh.title) }}</h1>
+  <div class="sub" data-i18n="hrm.perf.tpl.form_sub">This is what the supervisor fills in after scanning the card. Try it: nothing here is saved.</div></div>
+  <button class="btn btn-primary btn-sm" onclick="print()" data-i18n="hrm.perf.sheet.print">Print the form</button></div>
+<div class="sh-wrap">{{ p.sheet(rv, sh, True) }}</div>
+{{ p.totals() }}
+</div>
+{% endblock %}

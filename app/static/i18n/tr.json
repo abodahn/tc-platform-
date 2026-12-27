@@ -11020,6 +11020,8 @@
   "hrm.perf.tpl.edit": "Şablon ayarları",
   "hrm.perf.tpl.empty": "Henüz şablon yok.",
   "hrm.perf.tpl.eyebrow": "Değerlendirme şablonu",
+  "hrm.perf.tpl.form": "Formu gör",
+  "hrm.perf.tpl.form_sub": "Şefin kartı okuttuktan sonra doldurduğu form budur. Deneyin: burada hiçbir şey kaydedilmez.",
   "hrm.perf.tpl.gw_hint": "Genel puan hedefleri ve ölçütleri bu yüzdeyle birleştirir. Yalnızca bir kısım puanlanırsa o kısım esas alınır.",
   "hrm.perf.tpl.n_criteria": "Ölçütler",
   "hrm.perf.tpl.new": "Yeni şablon",

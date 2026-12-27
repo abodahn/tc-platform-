@@ -585,6 +585,19 @@ def run():
         sql("UPDATE users SET scope_department=NULL WHERE id=?", two)
         check("one who may does", not see("q.hrm")["alone"])
 
+        # ---- the form with nobody on it, from the templates page ---------------------------
+        page = client("q.od").get("/hr/perf/templates").get_data(as_text=True)
+        form_url = f"/hr/perf/templates/{tpl['id']}/form"
+        std = sql("SELECT id FROM hrm_appr_templates WHERE id NOT IN (SELECT template_id FROM hrm_appr_criteria WHERE part IS NOT NULL) ORDER BY id LIMIT 1")[0]["id"]
+        check("HR's forms have a button that shows them, the general template has not", f'href="{form_url}"' in page and f"/templates/{std}/form" not in page
+              and client("q.od").get(f"/hr/perf/templates/{std}/form").location.endswith(f"/templates/{std}"))
+        r = client("q.od").get(form_url)
+        page = r.get_data(as_text=True)
+        check("it is the whole form, empty, and can send nothing", r.status_code == 200 and all(c["name_ar"] in page for c in tpl["criteria"]) and
+              page.count('type="radio"') == 5 * len(tpl["criteria"]) and " checked" not in page.split('<div class="sh ed"')[1].split("</section>")[0] and
+              "<form" not in page.split('<div class="sh-wrap">')[1].split("<script>")[0])
+        check("only for who may see the templates", client("q.plain").get(form_url).status_code == 403)
+
         # ---- the template page keeps the explanations --------------------------------------
         ok, new = P.template_copy(tpl["id"], U("q.od"))
         conn = get_db()

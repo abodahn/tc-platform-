@@ -145,3 +145,27 @@
   <p class="sh-end two">{{ say(sh, 'confirm') }}</p>
 </div>
 {% endmacro %}
+
+{#- after sheet(…, True) -#}
+{% macro totals() %}
+<script>
+(function () {                    // the totals of the paper form, as HR's sheet adds them; the server counts them again
+  var form = document.querySelector(".sh.ed").parentNode, count = document.getElementById("rtN"), pct = function (x) { return Math.round((x * 10).toFixed(6)) / 10 + "%"; };
+  function sum() {
+    var all = 0, n = 0, rows = 0;
+    form.querySelectorAll("[data-sec]").forEach(function (sec) {
+      var pts = 0, left = 0;
+      sec.querySelectorAll("tr[data-share]").forEach(function (tr) {
+        var on = tr.querySelector("input:checked"); rows++;
+        tr.querySelector(".sh-say").textContent = on ? on.dataset.say : "";
+        if (on) { n++; pts += tr.dataset.share * on.value / sec.dataset.max; } else left++;
+      });
+      sec.querySelector("[data-pts]").textContent = left ? "—" : pct(pts); all += pts;
+    });
+    form.querySelector("[data-all]").textContent = n < rows ? "—" : pct(all);
+    if (count) count.textContent = n + " / " + rows;
+  }
+  form.addEventListener("change", sum); sum();
+})();
+</script>
+{% endmacro %}

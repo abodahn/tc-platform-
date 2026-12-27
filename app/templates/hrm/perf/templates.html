@@ -13,11 +13,12 @@
 {{ m.perf_tabs('templates') }}
 <div class="panel"><div class="panel-pad">
   {% for t in rows %}
-  <a class="hre-row" style="grid-template-columns:1fr auto auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_perf.template', tid=t.id) }}">
-    <span class="t">{{ m.tx(t) }}<small><span data-i18n="hrm.perf.f.goals_weight">Goals weight</span> {{ t.goals_weight }}% · <span data-i18n="hrm.perf.tpl.n_criteria">Criteria</span> {{ t.criteria|length }}</small></span>
+  <div class="hre-row" style="grid-template-columns:1fr auto auto auto;min-height:40px">
+    <a class="t" style="text-decoration:none;color:inherit" href="{{ url_for('hrm_perf.template', tid=t.id) }}">{{ m.tx(t) }}<small><span data-i18n="hrm.perf.f.goals_weight">Goals weight</span> {{ t.goals_weight }}% · <span data-i18n="hrm.perf.tpl.n_criteria">Criteria</span> {{ t.criteria|length }}</small></a>
+    {% if t.criteria|selectattr('part')|list %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_perf.template_form', tid=t.id) }}" data-i18n="hrm.perf.tpl.form">See the form</a>{% else %}<span></span>{% endif %}
     <span class="tag {{ 'hre-bad' if t.criteria and t.weight_total != 100 }}">{{ t.weight_total }}%</span>
     {% if t.active %}<span class="tag" data-i18n="hrm.perf.st.active">active</span>{% else %}<span class="tag" data-i18n="hrm.perf.st.inactive">inactive</span>{% endif %}
-  </a>
+  </div>
   {% else %}{{ m.empty('hrm.perf.tpl.empty', 'No template yet.') }}{% endfor %}
 </div></div>
 {% if can('hrm_perf_manage') %}

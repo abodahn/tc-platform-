@@ -32,26 +32,7 @@
     <button class="btn btn-ghost" name="op" value="save" formnovalidate data-i18n="hrm.perf.save_draft">Save draft</button>
     <button class="btn btn-primary" data-i18n="hrm.perf.rate.submit">Send the appraisal</button></div>
 </form>
-<script>
-(function () {                    // the totals of the paper form, as HR's sheet adds them; the server counts them again
-  var form = document.getElementById("rt"), pct = function (x) { return Math.round((x * 10).toFixed(6)) / 10 + "%"; };
-  function sum() {
-    var all = 0, n = 0, rows = 0;
-    form.querySelectorAll("[data-sec]").forEach(function (sec) {
-      var pts = 0, left = 0;
-      sec.querySelectorAll("tr[data-share]").forEach(function (tr) {
-        var on = tr.querySelector("input:checked"); rows++;
-        tr.querySelector(".sh-say").textContent = on ? on.dataset.say : "";
-        if (on) { n++; pts += tr.dataset.share * on.value / sec.dataset.max; } else left++;
-      });
-      sec.querySelector("[data-pts]").textContent = left ? "—" : pct(pts); all += pts;
-    });
-    form.querySelector("[data-all]").textContent = n < rows ? "—" : pct(all);
-    document.getElementById("rtN").textContent = n + " / " + rows;
-  }
-  form.addEventListener("change", sum); sum();
-})();
-</script>
+{{ p.totals() }}
 {% else %}
 <div class="panel"><div class="panel-pad">
   {% if state == 'done' %}<h3 data-i18n="hrm.perf.rate.done">The appraisal was sent</h3>

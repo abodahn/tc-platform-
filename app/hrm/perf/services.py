@@ -16,6 +16,7 @@ import csv
 import io
 import json
 import time
+from collections import defaultdict
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -1010,10 +1011,10 @@ def sheet(rv, user):
     lang = _lang(user)
     conn = get_db()
     try:
-        e = conn.execute("SELECT * FROM prob_employees WHERE id=?", (rv["employee_id"],)).fetchone()
+        e = conn.execute("SELECT * FROM prob_employees WHERE id=?", (rv["employee_id"],)).fetchone() if rv["employee_id"] else defaultdict(str)
         title = conn.execute("SELECT name_en, name_ar, name_tr, paper FROM hrm_appr_templates WHERE id=?", (rv["template_id"],)).fetchone()
         name = lambda uid: ((r := conn.execute("SELECT full_name, username FROM users WHERE id=?", (uid,)).fetchone()) and (r["full_name"] or r["username"])) if uid else None
-        facts = _year_facts(conn, rv)
+        facts = _year_facts(conn, rv) if rv["employee_id"] else [("warnings", ""), ("absent", ""), ("penalties", ""), ("leave", ("", ""))]
         sent, acked = rv["status"] not in ("self_review", "manager_review", "cancelled"), rv["ack_kind"] == "acknowledged"
         signs = [("supervisor", sent and name(rv["manager_user_id"]), sent and rv["manager_submitted_at"]), ("manager", None, None),
                  ("hr", name(rv["signed_by"]), rv["signed_at"]), ("employee", e["employee_name"] if acked else rv["ack_kind"], rv["ack_at"])]
@@ -1049,6 +1050,17 @@ def sheet(rv, user):
             "who": [("name", e["employee_name"]), ("code", e["employee_code"]), ("dept", e["department"]), ("section", e["section"]),
                     ("job", e["designation"]), ("hired", e["hire_date"] or e["joining_date"])],
             "facts": facts, "sections": sections, "signs": signs, "pct": None if pct is None else text(pct)}
+
+
+def blank_form(conn, tid):
+    """HR's paper form with nobody on it, as sheet() reads a review; None = the template is not one of HR's forms."""
+    t = conn.execute("SELECT * FROM hrm_appr_templates WHERE id=?", (tid,)).fetchone()
+    scores = [dict(c, criterion_id=c["id"], manager_rating=None, note=None, about_en=c["description"]) for c in criteria(conn, tid)] if t else []
+    if not any(s["part"] for s in scores):
+        return None
+    t = dict(t)
+    return dict.fromkeys(("employee_id", "manager_user_id", "manager_submitted_at", "signed_by", "signed_at", "ack_kind", "ack_at", "score", "manager_comment", "improve")) | {
+        "template_id": tid, "status": "manager_review", "goals": [], "scores": scores, "goals_weight": t["goals_weight"], "scale": scale_of(t), "scale_max": scale_max(t)}
 
 
 CARDS = 120             # per printed page of the browser: five A4 sheets, about a second to draw
