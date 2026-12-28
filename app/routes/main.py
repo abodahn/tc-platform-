@@ -251,7 +251,8 @@ def inject_globals():
         "cu_role_label": role_label(user["role"]) if user else "",
         "nav": visible_nav,
         # HR desks: the sidebar shows only HR_SIDEBAR; `active` is a render kwarg, so these are callables
-        "nav_keep": HR_SIDEBAR,
+        # (a scope-locked line manager has no "My HR" desk to find their team's appraisals under)
+        "nav_keep": HR_SIDEBAR | {"hrm_team_appraisals"} if system_scope(user) else HR_SIDEBAR,
         # the menu's names in the reader's language: app.js would show the raw keys until its file has loaded
         "nav_t": translator((user or {}).get("lang_pref") or "en"),
         "hr_desk": lambda active: desk_context(active, visible_nav),
@@ -688,6 +689,9 @@ def dashboard():
     # them straight to their system (single scope) or the filtered launcher.
     scope = system_scope(current_user())
     if scope:
+        from app.hrm.perf.services import to_rate
+        if to_rate(current_user(), 0)[1]:        # a line manager whose people wait for their marks: that comes first
+            return redirect(url_for("hrm_perf.team"))
         if len(scope) == 1:
             return redirect(url_for("main.module", key=next(iter(scope))))
         return redirect(url_for("main.launcher"))
@@ -1119,7 +1123,8 @@ def change_password():
         flash("pw_changed", "success")
     finally:
         conn.close()
-    return redirect(session.pop("pw_next", None) or url_for("main.profile"))
+    # the first sign-in goes on to the work, not back to the profile it was stopped at
+    return redirect(session.pop("pw_next", None) or url_for("main.dashboard" if user["must_change_password"] else "main.profile"))
 
 
 # --------------------------------------------------------------------------

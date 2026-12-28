@@ -175,6 +175,10 @@ def run():
         menu = lambda un: [it[0] for sec in visible_nav_for(U(un)) for it in sec["items"]]
         check("its menu gains the team's appraisals and nothing else", ("hrm_team_appraisals" in menu("q.m1"), "hrm_team_appraisals" in menu("q.plain"),
               set(menu("q.m1")) - set(menu("q.plain"))) == (True, False, {"hrm_team_appraisals"}), (menu("q.m1"), menu("q.plain")))
+        side = lambda cl, u: cl.get(u).get_data(as_text=True).split('data-navkey="hrm_team_appraisals"')[0].rsplit("<a ", 1)[-1]
+        check("the entry can be seen in the menu, and the home page is the team list while somebody waits for marks",
+              ("nav-quiet" in side(desk, "/profile"), at("/")[1], at("/", client("q.plain"))[1]) == (False, "/hr/team/appraisals", "/module/itsm"),
+              (side(desk, "/profile"), at("/"), at("/", client("q.plain"))))
         check("a locked account without a team opens nothing", (get("q.plain", "W-2")[0], at("/hr/team/appraisals", client("q.plain"))[0]) == (404, 403))
         desk.post("/hr/rate/W-2", data=form(*[3] * 11, rid=rid["W-2"], op="save"))
         check("and it can save marks", sql("SELECT COUNT(*) AS n FROM hrm_appr_scores WHERE review_id=? AND manager_rating=3", rid["W-2"])[0]["n"] == 11)
@@ -188,6 +192,10 @@ def run():
         r = desk.post("/profile/password", data={"_csrf": "tok", "current_password": "start-2345", "new_password": "mine-2345", "confirm_password": "mine-2345"})
         check("after the forced password change the scanned card opens by itself",
               (first[0][1], first[1][0], r.headers["Location"], at("/hr/rate/W-2")[0]) == ("/profile", 200, "/hr/rate/W-2", 200), (first, r.headers))
+        sql("UPDATE users SET must_change_password=1 WHERE username='q.m1'")
+        change = lambda a, b: desk.post("/profile/password", data={"_csrf": "tok", "current_password": a, "new_password": b, "confirm_password": b}).headers["Location"]
+        check("signed in without a card: on to the work the first time, back to the profile later",
+              (change("mine-2345", "mine-3456"), change("mine-3456", "mine-4567")) == ("/", "/profile"))
         sql("UPDATE users SET username='90017' WHERE username='q.m1'")
         sql("UPDATE users SET employee_id='90017' WHERE username='q.od'")
         who = lambda x: (find_login_user(x) or {"id": None})["id"]
