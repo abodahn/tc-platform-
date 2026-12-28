@@ -277,7 +277,7 @@ def _emp_options():
     try:
         return [dict(r) for r in conn.execute(
             "SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e WHERE " + E._ACTIVE +
-            " ORDER BY e.employee_name LIMIT 3000").fetchall()]
+            " ORDER BY e.employee_name LIMIT 20000").fetchall()]
     finally:
         conn.close()
 

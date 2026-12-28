@@ -582,7 +582,7 @@ def nomination_options(user, lang="en"):
         if not can(user, EM):
             sql, args = sql + " AND e.manager_employee_id=?", [my_employee(conn, user) or -1]
         out = []
-        for r in conn.execute(sql + " ORDER BY e.employee_name LIMIT 3000", args).fetchall():
+        for r in conn.execute(sql + " ORDER BY e.employee_name LIMIT 20000", args).fetchall():
             d = dict(r)
             d["name"] = d["name_ar"] if lang == "ar" and d.get("name_ar") else d["employee_name"]
             out.append(d)

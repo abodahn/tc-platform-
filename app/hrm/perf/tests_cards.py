@@ -174,6 +174,10 @@ def run():
         conn.close()
         check("the four boxes: attendance of the cycle's months only; nothing on record is a dash", facts == [
             ("warnings", "—"), ("absent", "3.5"), ("penalties", "—"), ("leave", ("0", "1"))], facts)
+        conn = get_db()
+        bare = dict(P._year_facts(conn, dict(rv("W-2"), period_from="2024-01-01", period_to="2024-12-31")))["leave"]
+        conn.close()
+        check("no attendance and no leave on record: leave is a dash, not 'took none'", bare == ("—", "—"), bare)
         for y, code, kind, day, st, appeal in (("ER-1", "written_warning", "x", "2026-05-02", "closed", None), ("ER-2", "written_warning", "x", "2025-05-02", "closed", None),
                                                ("ER-3", "written_warning", "x", "2026-05-03", "closed", "upheld"), ("ER-4", "written_warning", "x", "2026-05-04", "decided", None),
                                                ("ER-5", "suspension", "x", "2026-06-01", "closed", None), ("ER-6", "caution", "x", "2026-06-02", "closed", None)):

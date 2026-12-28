@@ -73,7 +73,7 @@ def change_new():
     # picking the employee: HR sees everyone in scope, a manager only their team
     choices = []
     if not emp:
-        choices = S.list_employees(user, {"status": "active"}, lang(user), limit=3000)[0] \
+        choices = S.list_employees(user, {"status": "active"}, lang(user), limit=20000)[0] \
             if user_has_permission(user, "hrm_changes_manage") else S.team(user, lang(user))
         me = S.my_employee_id(user)
         choices = [c for c in choices if c["id"] != me and c["status"] == "active"]

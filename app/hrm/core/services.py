@@ -296,7 +296,7 @@ def org_options(lang="en"):
     try:
         out["managers"] = [dict(r) for r in conn.execute(
             "SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e "
-            f"WHERE COALESCE(e.is_deleted,0)=0 AND {ACTIVE_SQL} ORDER BY e.employee_code LIMIT 3000")]
+            f"WHERE COALESCE(e.is_deleted,0)=0 AND {ACTIVE_SQL} ORDER BY e.employee_code LIMIT 20000")]
     finally:
         conn.close()
     return out

@@ -24,6 +24,7 @@ from app.db import get_db, utcnow
 from app.hrm import workflow as wf
 from app.hrm import contracts as C_
 from app.hrm.core import services as S
+from app.hrm.dbx import bulk_insert
 from app.hrm.recruit import common as RC
 from app.security import user_has_permission
 from app.services.reports import _cell
@@ -508,25 +509,20 @@ SYSTEM_REQUESTER = {"id": 0, "username": "system"}   # never a real approver, so
 def _add_reviews(conn, cy, crit, people, now):
     """One review per person not yet in the cycle (goals from the onboarding KPIs, a score row per
     criterion). The engine instance is started later by start_missing. Returns the count added."""
-    n = 0
     t = conn.execute("SELECT goals_weight FROM hrm_appr_templates WHERE id=?", (cy["template_id"],)).fetchone()
     with_goals = not t or _dec(t["goals_weight"]) != 0           # a form without goals asks for none
-    for e in people:
-        if conn.execute("SELECT id FROM hrm_appr_reviews WHERE cycle_id=? AND employee_id=?",
-                        (cy["id"], e["id"])).fetchone():
-            continue
-        plan_id, kpis = _onboarding_goals(conn, e["id"], cy) if with_goals else (None, [])
-        rid = conn.execute("INSERT INTO hrm_appr_reviews (cycle_id, employee_id, manager_employee_id, onb_plan_id, "
-                           "status, created_at, updated_at) VALUES (?,?,?,?,'self_review',?,?)",
-                           (cy["id"], e["id"], e["manager_employee_id"], plan_id, now, now)).lastrowid
-        for title, w in zip(kpis, _even_weights(len(kpis))):
-            conn.execute("INSERT INTO hrm_appr_goals (review_id, level, title, weight, source, created_by, "
-                         "created_at) VALUES (?, 'individual', ?, ?, 'onboarding', 'system', ?)",
-                         (rid, title[:300], w, now))
-        for c in crit:
-            conn.execute("INSERT INTO hrm_appr_scores (review_id, criterion_id) VALUES (?,?)", (rid, c["id"]))
-        n += 1
-    return n
+    have = {r["employee_id"] for r in conn.execute("SELECT employee_id FROM hrm_appr_reviews WHERE cycle_id=?", (cy["id"],)).fetchall()}
+    new = [e for e in people if e["id"] not in have]
+    plan = {e["id"]: _onboarding_goals(conn, e["id"], cy) if with_goals else (None, []) for e in new}
+    # in bulk: a factory-wide launch is one review and 11 marks for each of some 5,600 people
+    rid = {r["employee_id"]: r["id"] for r in bulk_insert(
+        conn, "hrm_appr_reviews", ("cycle_id", "employee_id", "manager_employee_id", "onb_plan_id", "status", "created_at", "updated_at"),
+        [(cy["id"], e["id"], e["manager_employee_id"], plan[e["id"]][0], "self_review", now, now) for e in new], "RETURNING id, employee_id")}
+    bulk_insert(conn, "hrm_appr_goals", ("review_id", "level", "title", "weight", "source", "created_by", "created_at"),
+                [(rid[i], "individual", title[:300], w, "onboarding", "system", now)
+                 for i, (_plan, kpis) in plan.items() for title, w in zip(kpis, _even_weights(len(kpis)))])
+    bulk_insert(conn, "hrm_appr_scores", ("review_id", "criterion_id"), [(rid[e["id"]], c["id"]) for e in new for c in crit])
+    return len(new)
 
 
 def launch(cid, user):
@@ -1001,8 +997,9 @@ def _year_facts(conn, rv):
     sanctions += conn.execute("SELECT COUNT(*) AS n FROM hrm_penalty_ledger l WHERE employee_id=? AND kind='manual' AND status='approved' "
                               "AND period>=? AND period<=? AND NOT EXISTS (SELECT 1 FROM hrm_er_cases c WHERE c.penalty_id=l.id OR c.ref=l.doc_ref)",
                               (emp, since, to)).fetchone()["n"]          # a case sent to payroll is already counted, in the month it was decided
+    leave = leave_taken(conn, emp, "annual", since, to)          # no attendance month and no leave on record: a dash, not "took none"
     return [("warnings", warnings or "—"), ("absent", total("absent_days")), ("penalties", sanctions or "—"),
-            ("leave", (f"{leave_taken(conn, emp, 'annual', since, to).normalize():f}", total("unpaid_leave_days")))]
+            ("leave", (f"{leave.normalize():f}" if months or leave else "—", total("unpaid_leave_days")))]
 
 
 def sheet(rv, user):
@@ -2253,7 +2250,7 @@ def search_entities(user, q):
 
 def export_csv(user, f):
     """Appraisal register (hrm_perf_view + hrm_data_export), audited. No pay data in it."""
-    rows = reviews_list(user, f, limit=5000)
+    rows = reviews_list(user, f, limit=10 ** 6)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["cycle", "employee_code", "employee_name", "department", "status", "score", "final_rating",

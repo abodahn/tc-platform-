@@ -109,7 +109,7 @@ def plan_new():
         emps = [dict(r) for r in conn.execute(
             "SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e WHERE COALESCE(e.is_deleted,0)=0 "
             "AND NOT EXISTS (SELECT 1 FROM hrm_onb_plans p WHERE p.employee_id=e.id AND p.status='active') "
-            f"AND {scope} ORDER BY e.employee_name LIMIT 3000", args)]
+            f"AND {scope} ORDER BY e.employee_name LIMIT 20000", args)]
         data = {"emps": emps, "tpls": [t for t in ob.templates(conn) if t["active"]], "users": c.active_users(conn)}
     finally:
         conn.close()

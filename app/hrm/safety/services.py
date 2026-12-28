@@ -362,7 +362,7 @@ def detail(user, iid, lang="en"):
                                                            "ORDER BY username")]
             out["employees"] = [_emp(r, lang) for r in conn.execute(
                 f"SELECT e.id, e.employee_code, e.employee_name, e.name_ar FROM prob_employees e WHERE "
-                f"COALESCE(e.is_deleted,0)=0 AND {S.ACTIVE_SQL} ORDER BY e.employee_code LIMIT 3000")]
+                f"COALESCE(e.is_deleted,0)=0 AND {S.ACTIVE_SQL} ORDER BY e.employee_code LIMIT 20000")]
             if inj and all(e["id"] != inj for e in out["employees"]):     # never drop the linked person
                 r = conn.execute("SELECT id, employee_code, employee_name, name_ar FROM prob_employees WHERE id=?",
                                  (inj,)).fetchone()

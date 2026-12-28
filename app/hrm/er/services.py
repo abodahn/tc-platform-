@@ -492,7 +492,7 @@ def pick_employees(user, lang="en"):
     try:
         return [_deco(r, lang) for r in conn.execute(
             f"SELECT e.id, e.employee_code, e.employee_name, e.name_ar FROM prob_employees e WHERE {sql} "
-            f"AND COALESCE(e.is_deleted,0)=0 AND {S.ACTIVE_SQL} ORDER BY e.employee_code LIMIT 3000", args)]
+            f"AND COALESCE(e.is_deleted,0)=0 AND {S.ACTIVE_SQL} ORDER BY e.employee_code LIMIT 20000", args)]
     finally:
         conn.close()
 

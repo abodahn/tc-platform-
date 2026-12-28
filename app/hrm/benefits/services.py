@@ -514,7 +514,7 @@ def employees_for_select(user, lang="en"):
         return [dict(r) for r in conn.execute(
             "SELECT e.id, e.employee_code, e.employee_name, e.name_ar FROM prob_employees e WHERE "
             "COALESCE(e.is_deleted,0)=0 AND (e.employment_status='active' OR (e.employment_status IS NULL AND "
-            f"COALESCE(e.active,1)=1)) AND e.id!=? AND {sql} ORDER BY e.employee_code LIMIT 3000",
+            f"COALESCE(e.active,1)=1)) AND e.id!=? AND {sql} ORDER BY e.employee_code LIMIT 20000",
             [me or -1] + params).fetchall()]
     finally:
         conn.close()

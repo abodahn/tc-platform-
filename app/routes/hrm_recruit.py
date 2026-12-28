@@ -379,7 +379,7 @@ def referrals():
                 "cands": rs.list_candidates(conn, status="active"),
                 "emps": [dict(r) for r in conn.execute(
                     "SELECT id, employee_code, employee_name FROM prob_employees WHERE COALESCE(is_deleted,0)=0 "
-                    "AND COALESCE(active,1)=1 ORDER BY employee_name LIMIT 3000")]}
+                    "AND COALESCE(active,1)=1 ORDER BY employee_name LIMIT 20000")]}
     finally:
         conn.close()
     return render_template("hrm/recruit/referrals.html", statuses=rs.REFERRAL_STATUSES, pays=rs.PAYMENT_STATUSES,

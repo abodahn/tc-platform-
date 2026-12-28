@@ -39,7 +39,7 @@ def _people(conn, user):
     sql, params = S.dept_scope_sql(user, "e")
     return [dict(r) for r in conn.execute(f"SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e WHERE "
                                           f"{sql} AND {S.ACTIVE_SQL} AND COALESCE(e.is_deleted,0)=0 ORDER BY "
-                                          "e.employee_code LIMIT 3000", params)]
+                                          "e.employee_code LIMIT 20000", params)]
 
 
 def _depts(conn):

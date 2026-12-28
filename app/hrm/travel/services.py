@@ -638,7 +638,7 @@ def employee_choices(user, lang="en"):
         sql, args = S.dept_scope_sql(user, "e")
         rows = conn.execute("SELECT e.id, e.employee_code, e.employee_name, e.name_ar FROM prob_employees e WHERE "
                             "COALESCE(e.is_deleted,0)=0 AND COALESCE(e.employment_status,'active') NOT IN "
-                            f"('exited','draft') AND {sql} ORDER BY e.employee_code LIMIT 3000", args).fetchall()
+                            f"('exited','draft') AND {sql} ORDER BY e.employee_code LIMIT 20000", args).fetchall()
         return [dict(r, display_name=(r["name_ar"] if lang == "ar" and r["name_ar"] else r["employee_name"]))
                 for r in rows]
     finally:

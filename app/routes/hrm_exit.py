@@ -39,7 +39,7 @@ def exit_new():
             flash("hrm.exit.msg.created", "success")
             return redirect(url_for("hrm_exit.exit_detail", xid=xid))
     me = S.my_employee_id(user)
-    choices = [c for c in S.list_employees(user, {"status": "active"}, lang(user), limit=3000)[0] if c["id"] != me]
+    choices = [c for c in S.list_employees(user, {"status": "active"}, lang(user), limit=20000)[0] if c["id"] != me]
     return render_template("hrm/exit/new.html", choices=choices, kinds=X.KINDS, form=request.form,
                            pre=request.args.get("employee_id", type=int), rule=X.notice_rule(), self_service=False,
                            active="hrm_exits")

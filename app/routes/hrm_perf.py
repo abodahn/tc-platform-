@@ -273,7 +273,7 @@ def _review_page(rid, want_self):
         steps = P.open_steps(conn, rv)
         witnesses = [] if level == "self" else [dict(r) for r in conn.execute(
             "SELECT id, employee_code, employee_name FROM prob_employees WHERE COALESCE(is_deleted,0)=0 AND id!=? "
-            "ORDER BY employee_code LIMIT 3000", (rv["employee_id"],))]
+            "ORDER BY employee_code LIMIT 20000", (rv["employee_id"],))]
         try:
             courses = [dict(r) for r in conn.execute("SELECT id, code, title_en, title_ar, title_tr FROM hrm_courses "
                                                      "WHERE active=1 ORDER BY code")]
@@ -463,7 +463,7 @@ def pip_new():
             sql, params = S.dept_scope_sql(user, "e")
             emps = [dict(r) for r in conn.execute(f"SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e "
                                                   f"WHERE {sql} AND {S.ACTIVE_SQL} AND COALESCE(e.is_deleted,0)=0 AND "
-                                                  "e.id!=? ORDER BY e.employee_code LIMIT 3000", params + [me or -1])]
+                                                  "e.id!=? ORDER BY e.employee_code LIMIT 20000", params + [me or -1])]
         else:
             emps = [dict(r) for r in conn.execute("SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e "
                                                   f"WHERE e.manager_employee_id=? AND {S.ACTIVE_SQL} AND "
