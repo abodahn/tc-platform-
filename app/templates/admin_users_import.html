@@ -44,6 +44,10 @@
         <input name="shared_password" placeholder="e.g. TCitsm@2026" style="max-width:220px">
       </label>
       <div class="muted mt-1" style="font-size:12px">Users must choose their own password at first sign-in.</div>
+      <label class="flex gap center mt-1" style="cursor:pointer;font-weight:400;font-size:13.5px">
+        <input type="checkbox" name="renew" value="1">
+        <span>The credentials sheet was lost: also give a new random password to people in the file who have an account and never signed in</span>
+      </label>
     </div>
     <div class="flex gap wrap mt-3">
       <button class="btn btn-primary" type="submit">Import users</button>
@@ -58,6 +62,7 @@
     <div class="sf-kpis">
       <div class="sf-kpi"><div class="v">{{ result.total }}</div><div class="l">In file</div></div>
       <div class="sf-kpi pb-kpi-g"><div class="v">{{ result.created }}</div><div class="l">Created</div></div>
+      {% if result.renewed %}<div class="sf-kpi"><div class="v">{{ result.renewed }}</div><div class="l">New password</div></div>{% endif %}
       <div class="sf-kpi"><div class="v">{{ result.skipped }}</div><div class="l">Skipped (existed)</div></div>
       <div class="sf-kpi pb-kpi-r"><div class="v">{{ result.errors }}</div><div class="l">Errors</div></div>
     </div>

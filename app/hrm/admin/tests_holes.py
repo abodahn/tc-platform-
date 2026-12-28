@@ -9,6 +9,7 @@ hands over, account links and the department limit, the payroll pages of a depar
 double requests, approving and paying one loan, limits and imported roles told to HR, the stand-in on a
 highly confidential case, overdue safety actions of somebody who left, the personnel desk's stand-in.
 """
+import base64
 import io
 import sys
 import time
@@ -294,6 +295,21 @@ def scenario(app):
           and "payroll_manager" in b["message"] and audit(f"{T}.imp%payroll_manager%"), (r, b))
     u = one("SELECT lang_pref, must_change_password FROM users WHERE username=?", f"{T}.imp")
     check("38: ... the new account starts in the chosen language and must choose its own password", tuple(u.values()) == ("tr", 1), u)
+    pw = lambda n: one("SELECT password_hash FROM users WHERE username=?", n)["password_hash"]
+    old, root = pw(f"{T}.imp"), pw(f"{T}.root")
+    again = lambda **f: cl("root").post("/admin/users/import", content_type="multipart/form-data", data={
+        "_csrf": "tok", "role": "payroll_manager", "pw_mode": "random", "file": (io.BytesIO(
+            f"username,full_name,email\n{T}.imp,Demo imp,\n{T}.root,Demo root,\n".encode()), "users.csv"), **f}).get_data(as_text=True)
+    again()
+    kept = pw(f"{T}.imp") == old
+    page = again(renew="1")
+    new = pw(f"{T}.imp")
+    from werkzeug.security import check_password_hash
+    sheet = base64.b64decode(page.split("base64,")[1].split('"')[0]).decode("utf-8-sig").split()[-1].split(",")[-1]
+    run("UPDATE users SET last_login_at='2026-01-01' WHERE username=?", f"{T}.imp")
+    again(renew="1")
+    check("38: ... a lost sheet: a new password on request only, only for an account nobody used", kept and new != old and check_password_hash(new, sheet)
+          and pw(f"{T}.imp") == new and pw(f"{T}.root") == root, (kept, new != old))
 
     # ---- 39: a highly confidential case about the only HR manager ------------------------------------------------------------------------
     post("er", "/hr/er/cases/new", case_type="general", employee_id=str(emp["HRM"]), title="Demo complaint", severity="high",

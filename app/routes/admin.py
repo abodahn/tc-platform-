@@ -428,7 +428,7 @@ def import_users():
     from app.hrm.admin.services import role_changed
     alphabet = "abcdefghjkmnpqrstuvwxyz23456789"      # handed out on paper, typed on a phone: no l/1/I, o/0/O, capitals or signs
     now = utcnow()
-    created = skipped = errors = 0
+    created = skipped = errors = renewed = 0
     creds, seen = [], set()
     conn = get_db()
     try:
@@ -438,10 +438,17 @@ def import_users():
                 continue
             seen.add(u)
             try:
-                if conn.execute("SELECT 1 FROM users WHERE username=?", (u,)).fetchone():
-                    skipped += 1
-                    continue
                 pw = shared if mode == "shared" else "".join(_secrets.choice(alphabet) for _ in range(12))
+                if conn.execute("SELECT 1 FROM users WHERE username=?", (u,)).fetchone():
+                    # the sheet was lost: a new password, only while nobody has used the account
+                    if request.form.get("renew") and mode != "shared" and conn.execute(
+                            "UPDATE users SET password_hash=? WHERE username=? AND must_change_password=1 AND last_login_at IS NULL",
+                            (generate_password_hash(pw), u)).rowcount:
+                        renewed += 1
+                        creds.append((u, r["full_name"], r["email"], pw))
+                    else:
+                        skipped += 1
+                    continue
                 uid = conn.execute(
                     "INSERT INTO users (username,password_hash,full_name,email,role,lang_pref,must_change_password,created_at) "
                     "VALUES (?,?,?,?,?,?,1,?)",
@@ -456,7 +463,7 @@ def import_users():
     finally:
         conn.close()
     log_audit(current_user()["username"], "users_import",
-              f"Imported {created} users as {role} (skipped {skipped}, errors {errors})",
+              f"Imported {created} users as {role} (new passwords {renewed}, skipped {skipped}, errors {errors})",
               request.remote_addr or "")
     cred_b64 = None
     if creds:
@@ -465,7 +472,7 @@ def import_users():
         w.writerow(["username", "full_name", "email", "temp_password"])
         w.writerows(creds)
         cred_b64 = _b64.b64encode(buf.getvalue().encode("utf-8-sig")).decode("ascii")
-    result = {"total": len(rows), "created": created, "skipped": skipped, "errors": errors,
+    result = {"total": len(rows), "created": created, "renewed": renewed, "skipped": skipped, "errors": errors,
               "role": role, "cred_b64": cred_b64, "n_creds": len(creds), "shared": mode == "shared"}
     return render_template("admin_users_import.html", roles=roles, result=result, active="admin")
 
