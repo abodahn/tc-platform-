@@ -130,7 +130,7 @@ def run():
         crit = [c["id"] for c in tpl["criteria"]]
 
         def form(*marks, **kw):
-            return dict({"_csrf": "tok"}, **{f"c_{c}": str(m) for c, m in zip(crit, marks)}, **kw)
+            return dict({"_csrf": "tok", "sign": "1", "facts": "1"}, **{f"c_{c}": str(m) for c, m in zip(crit, marks)}, **kw)
 
         def rv(code):
             conn = get_db()
@@ -254,6 +254,36 @@ def run():
         got = rv("W-2")
         check("a draft is kept and still opens", got["status"] == "manager_review" and got["scores"][0]["manager_rating"] == 5
               and got["scores"][0]["note"] == "Two machines" and ">Two machines</textarea>" in get("q.m1", "W-2")[1])
+        # what the form offers instead of typing: ready words, the boxes nothing is on record for, one press to sign
+        bare = get("q.m1", "W 1/A")[1]
+        lists = [re.findall(r"<option>([^<]*)</option>", x.split("</select>")[0]) for x in bare.split("<select ")[1:] if "data-to=" in x.split(">")[0]]
+        check("strengths and what to improve: 12 plain choices each, in the form's two languages, and a box to write in", [len(x) for x in lists] == [12, 12]
+              and lists[0][5] == "التعاون مع الزملاء · İş arkadaşlarıyla iş birliği" and bare.count('placeholder="أو اكتب هنا · veya buraya yazın"') == 2, lists)
+        boxes = lambda page: re.findall(r'name="f_([a-z_]+)"', page)
+        check("a box can be filled only where the system has no record", (boxes(bare), boxes(get("q.m1", "W-2")[1])) == (list(P.FACTS), []), (boxes(bare), boxes(get("q.m1", "W-2")[1])))
+        m1.post(url["W 1/A"], data=form(5, rid=str(rid["W 1/A"]), op="save", f_warnings="2", f_absent="  ", f_leave_annual="<b>5", f_other="9"))
+        sql("INSERT INTO hrm_att_month_totals (employee_id, period, absent_days) VALUES (?,'2026-05','4')", emp["W 1/A"])
+        got = {f: (rec, typed) for _k, v in P.sheet(rv("W 1/A"), U("q.m1"))["facts"] for f, rec, typed in v}
+        page = get("q.m1", "W 1/A")[1]
+        check("what was typed is kept, as text; the record, once there is one, takes the box", got["warnings"] == ("—", "2") and got["absent"] == ("4", None)
+              and "f_absent" not in page and set(json.loads(rv("W 1/A")["facts_json"])) == {"warnings", "leave_annual"}, got)
+        m1.post(url["W 1/A"], data=form(5, rid=str(rid["W 1/A"]), op="save", f_warnings="2", f_absent="0", f_leave_annual="<b>5"))
+        check("... also when it came while the form was open: what is typed for that box is not kept", "absent" not in json.loads(rv("W 1/A")["facts_json"]), rv("W 1/A")["facts_json"])
+        sql("DELETE FROM hrm_att_month_totals WHERE employee_id=?", emp["W 1/A"])
+        m1.post(url["W 1/A"], data=form(5, rid=str(rid["W 1/A"]), op="save", f_warnings="2", f_leave_annual="<b>5"))
+        check("... shown as it was typed, never as a tag", 'value="&lt;b&gt;5"' in get("q.m1", "W 1/A")[1])
+        m1.post(url["W 1/A"], data=form(5, rid=str(rid["W 1/A"]), op="save", facts=""))
+        check("a page without the boxes does not empty them", json.loads(rv("W 1/A")["facts_json"])["warnings"] == "2")
+        sql("UPDATE hrm_appr_scores SET manager_rating=NULL WHERE review_id=?", rid["W 1/A"])
+        sql("UPDATE hrm_appr_reviews SET score=NULL, manager_user_id=NULL WHERE id=?", rid["W 1/A"])
+        r = m1.post("/hr/rate/W-2", data=form(*[4] * 11, rid=str(rid["W-2"]), manager_comment="Kept", sign=""), follow_redirects=True)
+        check("not signed: not sent, nothing lost, and the page says what to press", rv("W-2")["status"] == "manager_review" and rv("W-2")["manager_comment"] == "Kept"
+              and rv("W-2")["scores"][10]["manager_rating"] == 4 and "hrm.perf.err.sign_first" in r.get_data(as_text=True))
+        line = lambda page: page.split('class="sh-sign"')[1]
+        page = line(get("q.m1", "W-2")[1])
+        check("the sign button waits on the supervisor's line with their name and signature", page.count('name="sign"') == 1 and page.index("توقيع المشرف المباشر") < page.index('name="sign"')
+              < page.index("data:image/png") < page.index("توقيع المدير المباشر"))
+        sql("UPDATE hrm_appr_scores SET manager_rating=NULL WHERE review_id=?", rid["W-2"])
         m1.post("/hr/rate/W-2", data=form(5, 4, rid=str(rid["W-2"])))
         check("a form with marks missing is refused and keeps what was marked", rv("W-2")["status"] == "manager_review"
               and rv("W-2")["scores"][1]["manager_rating"] == 4)
@@ -588,6 +618,73 @@ def run():
         d1 = sql("SELECT dept_id FROM prob_employees WHERE id=?", emp["B-1"])[0]["dept_id"]
         check("a manager picks a witness from the worker's own department only; HR from everybody", d1 and (mate in page("q.m1"), far in page("q.m1"), far in page("q.hrm")) == (True, False, True),
               (d1, page("q.m1")[:300]))
+
+        # ---- workers without an account: their manager signs for them together, or HR records what they signed on paper ----
+        rang = sql("SELECT target_user, link FROM notifications WHERE title='Appraisals ready for your workers to sign'")
+        check("their manager is told once, not once for each worker", [tuple(r.values()) for r in rang] == [("q.m1", "/hr/team/appraisals?status=shared")], rang)
+        from app.services import bell_scope
+
+        def shown(un):
+            conn = get_db()
+            try:
+                return sum(b["title"] == "Appraisals ready for your workers to sign" for b in bell_scope.bell_rows(conn, U(un)))
+            finally:
+                conn.close()
+
+        check("... and sees it, also on an account locked to the IT desk; nobody else does", U("q.m1")["role"] == "itsm_user" and (shown("q.m1"), shown("q.m2"), shown("q.w4")) == (1, 0, 0),
+              (shown("q.m1"), shown("q.m2"), shown("q.w4")))
+
+        def rings(boss, read):
+            """How many bells the sign-off of B-2 leaves for each manager; nothing is kept."""
+            conn = get_db()
+            try:
+                conn.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", (emp[boss], emp["B-2"]))
+                conn.execute("UPDATE notifications SET is_read=?, ext_key=ext_key || ':1' WHERE ext_key LIKE 'hrm:perf:proxy:%'", (read,))
+                P._post_hook(conn, {"status": "completed"}, {"review_id": rid["B-2"]}, "hr_signoff", "approve", U("q.hrm"), {})
+                return [conn.execute("SELECT COUNT(*) AS n FROM notifications WHERE target_user=? AND ext_key LIKE 'hrm:perf:proxy:%'", (u,)).fetchone()["n"] for u in ("q.m1", "q.m2")]
+            finally:
+                conn.rollback()
+                conn.close()
+
+        check("no second bell while one is unread, a new one after it; a worker who moved: their manager of today", [rings("QM-1", 0), rings("QM-1", 1), rings("QM-2", 0)] == [[1, 0], [2, 0], [1, 1]],
+              [rings("QM-1", 0), rings("QM-1", 1), rings("QM-2", 0)])
+        sql("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) VALUES ('q.b3','x','q.b3','normal_user',1,'2026-01-01')")
+        uid["q.b3"] = sql("SELECT id FROM users WHERE username='q.b3'")[0]["id"]
+        link("q.b3", "B-3")
+        three = [str(rid[c]) for c in ("B-1", "B-2", "B-3")]
+        listed = lambda un, url: re.findall(r'name="rid" value="(\d+)"', client(un).get(url).get_data(as_text=True))
+        how = lambda: [rv(c)["ack_kind"] for c in ("B-1", "B-2", "B-3")]
+        team, shared = "/hr/team/appraisals", path + "shared"
+        check("the manager's list has those without an account; HR's has everybody the review was shared with; nobody else has one",
+              (sorted(listed("q.m1", team)), sorted(listed("q.od", shared)), listed("q.far", shared), listed("q.od", path + "completed")) == (sorted(three[:2]), sorted(three), [], []),
+              (listed("q.m1", team), listed("q.od", shared)))
+        post = lambda un, url, *ids, **kw: client(un).post(url, data=dict({"_csrf": "tok", "signed": "1", "rid": list(ids)}, **kw)).status_code
+        sql("UPDATE users SET is_active=0 WHERE username='q.b3'")
+        check("an account that is switched off cannot sign: the manager can", sorted(listed("q.m1", team)) == sorted(three), listed("q.m1", team))
+        sql("UPDATE users SET is_active=1 WHERE username='q.b3'")
+        sql("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", emp["QM-2"], emp["B-2"])
+        moved = (listed("q.m1", team), listed("q.m2", team))
+        post("q.m1", team, three[1], agreed="1")
+        post("q.m1", f"/hr/perf/appraisals/{rid['B-2']}/proxy", agreed="1")
+        check("a worker who moved is signed for by their manager of today, not by the one before", moved == ([three[0]], [three[1]]) and how() == [None] * 3, (moved, how()))
+        sql("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", emp["QM-1"], emp["B-2"])
+        post("q.m1", team, *three)
+        post("q.m2", team, *three, agreed="1")
+        post("q.far", shared, *three)
+        post("q.m1", f"/hr/perf/appraisals/{rid['B-1']}/paper")
+        post("q.od", f"/hr/perf/appraisals/{rid['B-1']}/proxy", agreed="1")
+        post("q.b3", f"/hr/perf/appraisals/{rid['B-1']}/proxy", agreed="1")
+        check("not without saying they asked for it, not by another manager, another department's HR, a worker, nor in the other one's way", how() == [None] * 3, how())
+        post("q.m1", team, *three, agreed="1")
+        check("signed together by the manager, also from an account locked to the IT desk; who has an account signs themself", how() == ["signed_by_proxy", "signed_by_proxy", None]
+              and rv("B-1")["status"] == "completed" and rv("B-1")["ack_recorded_by"] == uid["q.m1"]
+              and len(sql("SELECT id FROM audit_logs WHERE action='hrm_perf_ack' AND detail LIKE ?", "%: signed_by_proxy")) == 2, how())
+        last = lambda c: client("q.od").get(f"/hr/perf/appraisals/{rid[c]}/sheet").get_data(as_text=True).split("توقيع الموظف")[1].split("<p>")
+        check("the form says it was signed for the worker and by whom, never as the worker's own", "Demo B-1" in last("B-1")[0] and "وقّع عنه بالتفويض:" in last("B-1")[1]
+              and "q.m1" in last("B-1")[1] and "data:image/png" in last("B-1")[1], last("B-1")[:2])
+        post("q.od", shared, three[2], three[0])
+        check("HR records the printed form: no picture, it is on the paper; what was signed already stays as it was", how() == ["signed_by_proxy", "signed_by_proxy", "signed_on_paper"]
+              and "وقّع على النموذج المطبوع" in last("B-3")[1] and "data:image" not in "".join(last("B-3")) and not listed("q.od", shared), (how(), last("B-3")))
         sql("UPDATE users SET role='normal_user' WHERE username='q.m1'")
 
         rate("B-7")
@@ -749,7 +846,7 @@ def run():
               not any('lang="tr"' in page[x].split('<div class="sh', 1)[1].split("</form>")[0] for x in ("ar", "en"))
               and 'lang="tr" dir="ltr" class="more"' in page["tr"] and 'lang="en" dir="ltr" class="more"' not in page["tr"] + page["en"])
         marks = {f"c_{c['id']}": str(m) for c, m in zip(staff["criteria"], (3, 2, 1, 3, 3, 5, 5, 5))}
-        m1.post("/hr/rate/S-1", data=dict(marks, _csrf="tok", rid=str(rid["S-1"])))
+        m1.post("/hr/rate/S-1", data=dict(marks, _csrf="tok", sign="1", facts="1", rid=str(rid["S-1"])))
         page = m1.get(f"/hr/perf/appraisals/{rid['S-1']}/sheet").get_data(as_text=True)
         check("its total goes by the printed weights: 35% + 30% = 65%, not the equal split of HR's file (63.6%)", rv("S-1")["status"] == "calibration" and
               re.findall(r"<bdi data-(?:pts|all)>([^<]*)", page) == ["35%", "30%", "65%"], (rv("S-1")["status"], re.findall(r"<bdi data-(?:pts|all)>([^<]*)", page)))
@@ -782,8 +879,27 @@ def run():
         page = client("q.fm").get(f"/hr/perf/appraisals/{rid['F-1']}").get_data(as_text=True)
         check("... it is on their approvals page, opens, and its Back button leads there", "Demo F-1" in page and 'href="/hr/perf/appraisals"' not in page and
               f'action="/hr/perf/appraisals/{rid["F-1"]}/signoff"' in page)
+        form_of = f"/hr/perf/appraisals/{rid['F-1']}/sheet"
+        press_it = lambda un, action: client(un).post(f"/hr/perf/appraisals/{rid['F-1']}/{action}", data={"_csrf": "tok", "page": "sheet", "decision": "approve"}).headers.get("Location", "")
+
+        def signs(un):
+            """The lines of the form (supervisor, manager, HR, employee) as (picture, button)."""
+            lines = client(un).get(form_of).get_data(as_text=True).split('class="sh-sign"')[1].split("</form>\n</div>")[0].split("hrm.perf.sheet.confirm")[0].split("<div>")[1:]
+            return [("data:image/png" in x, "<button" in x) for x in lines]
+        sql("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) VALUES ('q.f1','x','Demo F-1','normal_user',1,'2026-01-01')")
+        uid["q.f1"] = sql("SELECT id FROM users WHERE username='q.f1'")[0]["id"]
+        link("q.f1", "F-1")
+        no, ink, press = (False, False), (True, False), (False, True)
+        kept = rv("F-1")["facts_json"]
+        sql("UPDATE hrm_appr_reviews SET facts_json=NULL WHERE id=?", rid["F-1"])
+        check("sent before there was a sign button: the name, no signature they never gave", signs("q.od")[0] == no and U("q.hrm")["full_name"] in client("q.od").get(form_of).get_data(as_text=True))
+        sql("UPDATE hrm_appr_reviews SET facts_json=? WHERE id=?", kept, rid["F-1"])
+        was = signs("q.f1"), signs("q.fm"), signs("q.od")
+        check("each line of the form: who signed has their signature on it, whose turn it is has the button, nobody else", was == ([ink, no, no, no], [ink, no, press, no], [ink, no, no, no]), was)
         check("the HR manager's own worker: another desk signs, not the one who rated", got == ("pending_signoff", False, True) and
-              P.signoff(rid["F-1"], U("q.fm"), "approve")[0] and rv("F-1")["status"] == "shared", (err, got))
+              press_it("q.fm", "signoff").endswith("/hr/approvals") and rv("F-1")["status"] == "shared", (err, got))
+        was = signs("q.f1"), signs("q.od"), press_it("q.f1", "ack"), signs("q.f1")
+        check("then the worker signs on the form too, and is back on it", was == ([ink, no, ink, press], [ink, no, ink, no], form_of, [ink, no, ink, ink]) and rv("F-1")["status"] == "completed", was)
 
         sql("UPDATE hrm_wf_instances SET requester_user_id=? WHERE id=?", uid["q.m1"], rv("F-2")["wf_instance_id"])
         got = [AD.move_task(U("q.hrm"), held("F-2")["id"], to, "demo reason") for to in ("q.od", "q.m1")]

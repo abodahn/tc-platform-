@@ -94,6 +94,8 @@ TITLES = {
     "Payslip ready": ("قسيمة الراتب جاهزة", "Bordro pusulası hazır"),
     "Appeal decided": ("تم البت في التظلم", "İtiraz karara bağlandı"),
     "Your appraisal is ready": ("تقييمك جاهز", "Değerlendirmeniz hazır"),
+    "Appraisals ready for your workers to sign": ("تقييمات جاهزة لتوقيع عمالك", "Çalışanlarınızın imzasına hazır değerlendirmeler"),
+    "Show each worker their appraisal, then sign for those who ask you to": ("أطلِع كل عامل على تقييمه، ثم وقّع عمّن يفوّضك", "Her çalışana değerlendirmesini gösterin, sonra yetki verenler adına imzalayın"),
     "Performance improvement plan": ("خطة تحسين الأداء", "Performans geliştirme planı"),
     "Lifecycle decision due": ("قرار دورة حياة الموظف مستحق", "Yaşam döngüsü kararının zamanı geldi"),
     "Appraisal appeal": ("تظلم من التقييم", "Değerlendirme itirazı"),

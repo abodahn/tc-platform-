@@ -105,8 +105,10 @@ def visible_where(user, alias="notifications"):
     if scope is not None:
         keys = sorted(set(scope) | {"calls", "chat"})
         inside = f" OR {alias}.module IN ({','.join('?' * len(keys))})" if keys else ""
-        # HR lane H: their own emergency alert (hrm:eng:emg:*) reaches a scope-locked reader too
-        emg = f" OR ({alias}.target_user = ? AND {alias}.ext_key LIKE 'hrm:eng:emg:%')"
+        # HR lane H: their own emergency alert (hrm:eng:emg:*) reaches a scope-locked reader too, and so do their
+        # workers' appraisals waiting for a signature (hrm:perf:proxy:*): that page is open to them
+        emg = (f" OR ({alias}.target_user = ? AND ({alias}.ext_key LIKE 'hrm:eng:emg:%' "
+               f"OR {alias}.ext_key LIKE 'hrm:perf:proxy:%'))")
         sql += f" AND (COALESCE({alias}.module, '') = ''{inside}{emg})"
         params += keys + [me]
     return sql, params

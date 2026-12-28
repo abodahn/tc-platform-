@@ -41,6 +41,7 @@ IN_ENGINE = ("self_review", "manager_review", "calibration", "pending_signoff")
 CYCLE_STATUSES = ("draft", "open", "closed", "cancelled")
 GOAL_LEVELS = ("company", "department", "team", "individual")
 ACK_KINDS = ("acknowledged", "refused_to_sign")
+SIGNED_FOR = ("signed_on_paper", "signed_by_proxy")       # recorded for a worker by HR, by their manager (sign_for)
 MIN_REFUSAL_CHARS = 20          # a data-quality floor for the account of a refusal (HR package), not a legal rule
 PIP_STATUSES = ("draft", "active", "closed", "cancelled")
 PIP_OUTCOMES = ("passed", "extended", "failed")
@@ -48,6 +49,7 @@ PIP_PROGRESS = ("on_track", "at_risk", "off_track")
 PIP_CHECKIN_DAYS = 14
 HUNDRED = Decimal("100")
 PARTS = ("work", "conduct")       # the two tables of HR's paper forms
+FACTS = ("warnings", "absent", "penalties", "leave_annual", "leave_deducted")       # its boxes above them
 Q2 = Decimal("0.01")
 # Default 5-point scale offered on a new cycle; HR edits the labels per cycle before launch.
 DEFAULT_SCALE = [
@@ -681,7 +683,8 @@ def cycle_close(cid, user, cancel=False):
 _RV_SQL = ("SELECT r.*, e.employee_code, e.employee_name, e.department, e.dept_id, e.user_id AS emp_user_id, "
            "c.name AS cycle_name, c.ref AS cycle_ref, c.status AS cycle_status, c.scale_json, c.self_due, "
            "c.manager_due, c.period_from, c.period_to, c.launched_at, c.template_id, c.self_review AS cycle_self_review, "
-           "t.goals_weight, m.employee_name AS manager_name "
+           "t.goals_weight, m.employee_name AS manager_name, e.manager_employee_id AS boss_id, "
+           "(SELECT u.id FROM users u WHERE u.id=e.user_id AND u.is_active=1 AND u.hrm_link_verified=1) AS signer_uid "     # as wf._LINK
            "FROM hrm_appr_reviews r JOIN prob_employees e ON e.id=r.employee_id "
            "JOIN hrm_appr_cycles c ON c.id=r.cycle_id LEFT JOIN hrm_appr_templates t ON t.id=c.template_id "
            "LEFT JOIN prob_employees m ON m.id=r.manager_employee_id ")
@@ -766,6 +769,7 @@ def view_for(rv, level):
             for k in ("manager_comment", "score", "goal_score", "criteria_score", "final_rating", "final_label",
                       "training_needs", "improve", "returned"):
                 out[k] = None
+            out["facts_json"] = rv["facts_json"] and "{}"        # that the form was signed, not what was typed on it
             out["goals"] = [dict(g, manager_rating=None, manager_note=None) for g in rv["goals"]]
             out["scores"] = [dict(s, manager_rating=None, note=None) for s in rv["scores"]]
     out["shared"] = shared
@@ -1002,22 +1006,39 @@ def _year_facts(conn, rv):
             ("leave", (f"{leave.normalize():f}" if months or leave else "—", total("unpaid_leave_days")))]
 
 
+def _boxes(conn, rv):
+    """The form's boxes as [(title, [(field, what is on record)])]; the last title holds two."""
+    facts = _year_facts(conn, rv) if rv["employee_id"] else [(k, "—") for k in FACTS[:3]] + [("leave", ("—", "—"))]
+    return [(k, list(zip(FACTS[3:], x)) if k == "leave" else [(k, x)]) for k, x in facts]
+
+
 def sheet(rv, user):
     """What the paper form shows around the marks (_sheet.html). rv = the review as this reader may see it (view_for)."""
     from app.approvals.guide import _dict
+    from app.services.signature import generate_png
     lang = _lang(user)
     conn = get_db()
     try:
         e = conn.execute("SELECT * FROM prob_employees WHERE id=?", (rv["employee_id"],)).fetchone() if rv["employee_id"] else defaultdict(str)
         title = conn.execute("SELECT name_en, name_ar, name_tr, paper FROM hrm_appr_templates WHERE id=?", (rv["template_id"],)).fetchone()
-        name = lambda uid: ((r := conn.execute("SELECT full_name, username FROM users WHERE id=?", (uid,)).fetchone()) and (r["full_name"] or r["username"])) if uid else None
-        facts = _year_facts(conn, rv) if rv["employee_id"] else [("warnings", ""), ("absent", ""), ("penalties", ""), ("leave", ("", ""))]
-        sent, acked = rv["status"] not in ("self_review", "manager_review", "cancelled"), rv["ack_kind"] == "acknowledged"
-        signs = [("supervisor", sent and name(rv["manager_user_id"]), sent and rv["manager_submitted_at"]), ("manager", None, None),
-                 ("hr", name(rv["signed_by"]), rv["signed_at"]), ("employee", e["employee_name"] if acked else rv["ack_kind"], rv["ack_at"])]
+        def ink(uid):
+            """(name, signature picture) of a user; an account that saved none yet gets the platform's, written from the name.
+            shortcut: today's picture, not a copy from the day of signing (5,000 copies a year); copy it if people start changing theirs."""
+            r = conn.execute("SELECT full_name, username, sig_png FROM users WHERE id=?", (uid,)).fetchone() if uid else None
+            return (r["full_name"] or r["username"], r["sig_png"] or generate_png(r["full_name"] or r["username"])) if r else (None, None)
+        boxes = _boxes(conn, rv)
+        sent, how = rv["status"] not in ("self_review", "manager_review", "cancelled"), rv["ack_kind"]
+        (boss, pen), (by, its) = ink(sent and rv["manager_user_id"]), ink(rv["ack_recorded_by"])
+        signs = [("supervisor", boss, rv["facts_json"] and pen, sent and rv["manager_submitted_at"]),       # no boxes: sent from a page without the Sign button
+                 ("manager", None, None, None), ("hr", *ink(rv["signed_by"]), rv["signed_at"]),
+                 ("employee", how if how == "refused_to_sign" else how and e["employee_name"], how in ("acknowledged", "signed_by_proxy") and its, rv["ack_at"])]
+        me = ink(user["id"])          # who is about to sign
     finally:
         conn.close()
     (of_goals, of_criteria), text = _parts(rv), lambda d: f"{d.normalize():f}"
+    # each box as (field, record, typed). What the rater typed stays on the form they signed, whatever is recorded later; until then the record wins
+    typed = json.loads(rv["facts_json"] or "{}")
+    facts = [(k, [(f, v, typed.get(f) if sent or v == "—" else None) for f, v in xs]) for k, xs in boxes]
 
     def row(r, field, note_field, note, share):
         w = _dec(r["weight"]) or Decimal("0")
@@ -1046,7 +1067,8 @@ def sheet(rv, user):
     return {"lang": lang, "text": words, "staff": staff, "more": None if lang in langs else lang, "title": dict(title or {}),
             "who": [("name", e["employee_name"]), ("code", e["employee_code"]), ("dept", e["department"]), ("section", e["section"]),
                     ("job", e["designation"]), ("hired", e["hire_date"] or e["joining_date"])],
-            "facts": facts, "sections": sections, "signs": signs, "pct": None if pct is None else text(pct)}
+            "facts": facts, "typed": any(x for _k, xs in facts for *_f, x in xs), "sections": sections, "signs": signs, "me": me, "today": utcnow(),
+            "how": how if how in SIGNED_FOR else None, "by": by if how == "signed_by_proxy" else None, "pct": None if pct is None else text(pct)}
 
 
 def blank_form(conn, tid):
@@ -1056,7 +1078,7 @@ def blank_form(conn, tid):
     if not any(s["part"] for s in scores):
         return None
     t = dict(t)
-    return dict.fromkeys(("employee_id", "manager_user_id", "manager_submitted_at", "signed_by", "signed_at", "ack_kind", "ack_at", "score", "manager_comment", "improve")) | {
+    return dict.fromkeys(("employee_id", "manager_user_id", "manager_submitted_at", "signed_by", "signed_at", "facts_json", "ack_kind", "ack_recorded_by", "ack_at", "score", "manager_comment", "improve")) | {
         "template_id": tid, "status": "manager_review", "goals": [], "scores": scores, "goals_weight": t["goals_weight"], "scale": scale_of(t), "scale_max": scale_max(t)}
 
 
@@ -1227,9 +1249,13 @@ def manager_submit(rid, form, user, submit=True):
         rv = get_review(conn, rid)
         g, c, overall = compute(rv["goals"], rv["scores"], rv["goals_weight"], "manager")
         course_ids = ",".join(str(i) for i in _ids(form, "needs_course_ids"))
-        conn.execute("UPDATE hrm_appr_reviews SET manager_comment=?, improve=?, training_needs=?, needs_course_ids=?, "
+        facts = rv["facts_json"]
+        if form.get("facts"):               # a box the system has a record for takes nothing typed, also when the record came while the page was open
+            facts = json.dumps({f: x for _k, xs in _boxes(conn, rv) for f, v in xs if v == "—" and (x := _txt(form.get(f"f_{f}"), 20))})
+        conn.execute("UPDATE hrm_appr_reviews SET manager_comment=?, improve=?, facts_json=?, training_needs=?, needs_course_ids=?, "
                      "goal_score=?, criteria_score=?, score=?, manager_user_id=?, updated_at=? WHERE id=?",
                      (_txt(form.get("manager_comment"), 4000), _txt(form.get("improve", rv["improve"]), 2000),      # each page
+                      facts,
                       _txt(form.get("training_needs", rv["training_needs"]), 2000), course_ids,              # asks for one of them
                       g and str(g), c and str(c), overall and str(overall), user["id"], utcnow(), rid))
         conn.commit()
@@ -1546,6 +1572,40 @@ def acknowledge(rid, form, user):
         conn.close()
 
 
+def may_sign_for(user, kind, rows):
+    """Of these reviews, the shared ones whose worker's signature this user may record. signed_on_paper: HR has the printed
+    form with the worker's own signature. signed_by_proxy: the direct manager on the file today (rows = team_reviews), for a
+    worker who has no working account to sign with and asked them to."""
+    if kind == "signed_on_paper":
+        return [r for r in rows if r["status"] == "shared" and r["emp_user_id"] != user["id"]] if can(user, PM) else []
+    me = S.my_employee_id(user)
+    return [r for r in rows if r["status"] == "shared" and me and r["boss_id"] == me and not r["signer_uid"]]
+
+
+def sign_for(user, kind, ids, agreed=None):
+    """Record those signatures together, each audited. It never passes for the worker's own: the form says how it was signed."""
+    ids = {_int(x) for x in ids}
+    rows = [r for r in may_sign_for(user, kind, reviews_list(user, {"status": "shared"}, 10 ** 6) if kind == "signed_on_paper"
+                                    else team_reviews(user, "shared")) if r["id"] in ids]
+    if not rows:
+        return False, "hrm.perf.err.sign_none"
+    if kind == "signed_by_proxy" and not agreed:
+        return False, "hrm.perf.err.sign_agree"
+    conn, now, ids, done = get_db(), utcnow(), [r["id"] for r in rows], []
+    try:
+        for i in range(0, len(ids), 900):                      # under SQLite's bind limit
+            part = ids[i:i + 900]
+            done += [r["id"] for r in conn.execute(
+                "UPDATE hrm_appr_reviews SET ack_kind=?, ack_recorded_by=?, ack_at=?, status='completed', completed_at=?, updated_at=? "
+                f"WHERE status='shared' AND id IN ({','.join('?' * len(part))}) RETURNING id", [kind, user["id"], now, now, now] + part).fetchall()]
+        bulk_insert(conn, "audit_logs", ("username", "action", "detail", "ip", "created_at"),
+                    [(user["username"], "hrm_perf_ack", f"review {i}: {kind}", "", now) for i in done])
+        conn.commit()
+    finally:
+        conn.close()
+    return (True, len(done)) if done else (False, "hrm.perf.err.sign_none")
+
+
 def appeal_days():
     """hrm_settings perf.appeal_days: days after the acknowledgement an appeal may be raised; None = not set."""
     return _int(S.setting("perf.appeal_days"), 1, 365)
@@ -1705,6 +1765,12 @@ def _post_hook(conn, inst, ctx, step_key, decision, user, data):
             _file_needs(conn, dict(r), user)
             _bell_user(conn, _employee_user(conn, r["employee_id"]), "Your appraisal is ready",
                        "Read your appraisal and acknowledge it", f"/hr/me/appraisal/{rid}", f"hrm:perf:shared:{rid}")
+            boss = None if _employee_user(conn, r["employee_id"]) else wf._manager_of(conn, r["employee_id"])
+            # nobody to ring: their manager shows it to them; one bell for a whole list, a new one once that is read
+            if boss and not conn.execute("SELECT 1 FROM notifications WHERE target_user=? AND ext_key LIKE ? AND is_read=0",
+                                         (_user(conn, boss)["username"], f"hrm:perf:proxy:{now[:10]}%")).fetchone():
+                _bell_user(conn, boss, "Appraisals ready for your workers to sign",
+                           "Show each worker their appraisal, then sign for those who ask you to", "/hr/team/appraisals?status=shared", f"hrm:perf:proxy:{now}")
         return None
     status = STEP_STATUS.get(inst["current_step"])
     if status:

@@ -82,7 +82,7 @@
     <b>{{ c.counts.get(s, 0) }}</b><span data-i18n="hrm.perf.st.{{ s }}">{{ s|replace('_', ' ') }}</span></a>
   {% endfor %}
 </div>
-{% if (can('hrm_perf_manage') or can('hrm_perf_approve')) and (c.counts.get('calibration') or c.counts.get('pending_signoff')) %}<p class="muted" style="font-size:13.5px" data-i18n="hrm.perf.bulk.tip">HR: open the calibration or the sign-off number to confirm or sign a whole list together.</p>{% endif %}
+{% if (can('hrm_perf_manage') or can('hrm_perf_approve')) and (c.counts.get('calibration') or c.counts.get('pending_signoff') or c.counts.get('shared')) %}<p class="muted" style="font-size:13.5px" data-i18n="hrm.perf.bulk.tip">HR: open the calibration or the sign-off number to confirm or sign a whole list together, and the shared number to record who signed on paper.</p>{% endif %}
 <div class="panel">
   {{ lv_bar('hre-cyc-rv') }}
   <table class="tbl" data-lv-key="hre-cyc-rv">

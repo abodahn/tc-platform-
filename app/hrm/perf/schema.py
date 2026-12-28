@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS hrm_appr_reviews (
     self_comment TEXT, self_submitted_at TEXT,
     manager_comment TEXT, manager_submitted_at TEXT, manager_user_id INTEGER,
     improve TEXT,                            -- the QR card's "what needs to improve": may be about conduct, never a training need
+    facts_json TEXT,                         -- the form's four boxes as the rater typed them, where nothing is on record
     training_needs TEXT, needs_course_ids TEXT,
     score TEXT, goal_score TEXT, criteria_score TEXT,      -- Decimal text, from the manager ratings
     final_rating INTEGER, calibration_note TEXT, calibrated_by INTEGER, calibrated_at TEXT,
@@ -233,6 +234,7 @@ _FORMS = [("perf.worker_template", None, _WORKER_TEMPLATE, _WORKER_CRITERIA, 6),
 
 _ADDED_COLUMNS = [("hrm_appr_reviews", "cancel_reason", "TEXT"), ("hrm_appr_reviews", "cancelled_by", "INTEGER"),
                   ("hrm_appr_reviews", "cancelled_at", "TEXT"), ("hrm_appr_reviews", "improve", "TEXT"),
+                  ("hrm_appr_reviews", "facts_json", "TEXT"),
                   ("hrm_appr_criteria", "description_ar", "TEXT"),
                   ("hrm_appr_criteria", "description_tr", "TEXT"), ("hrm_appr_criteria", "part", "TEXT"),
                   ("hrm_appr_templates", "scale_json", "TEXT"), ("hrm_appr_templates", "paper", "TEXT")]

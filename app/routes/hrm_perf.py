@@ -25,7 +25,7 @@ from app.hrm.perf import services as P
 bp = Blueprint("hrm_perf", __name__, url_prefix="/hr")
 PV, PM, PA = P.PV, P.PM, P.PA
 REVIEW_ACTIONS = ("goal", "self", "manager", "calibrate", "signoff", "ack", "refusal", "appeal", "appeal_decide",
-                  "cancel", "skip_self")
+                  "cancel", "skip_self", "paper", "proxy")
 
 
 def _u():
@@ -179,6 +179,9 @@ def appraisals():
     user, f, left, rung, bulk = _u(), request.args.copy(), 0, "", None
     f.update({k: v for k, v in request.form.items() if k.startswith("from")})      # the limits that were on the page
     did = (request.form if request.method == "POST" else f).get("did", 0, type=int)
+    if request.form.get("signed"):
+        _done(P.sign_for(user, "signed_on_paper", request.form.getlist("rid")), "hrm.perf.msg.signed_for")
+        return redirect(url_for("hrm_perf.appraisals", **{k: v for k, v in f.items() if k in ("q", "cycle", "status", "dept")}))
     if request.method == "POST":
         ok, val = P.bulk_approve(user, f, request.form)
         if ok:
@@ -193,7 +196,8 @@ def appraisals():
         cyc, org = P.cycles(conn), _org(conn)
     finally:
         conn.close()
-    return render_template("hrm/perf/appraisals.html", rows=P.reviews_list(user, f, 10 ** 6 if f.get("dept") else 500), cycles=cyc, f=f,
+    rows = P.reviews_list(user, f, 10 ** 6 if f.get("dept") else 500)
+    return render_template("hrm/perf/appraisals.html", rows=rows, cycles=cyc, f=f, paper=f.get("status") == "shared" and P.may_sign_for(user, "signed_on_paper", rows),
                            bulk=bulk or P.bulk(user, f), did=did, left=left, rung=rung, statuses=P.STATUSES, active="hrm_perf", **org)
 
 
@@ -245,7 +249,10 @@ def rate(code):
     rid = f.get("rid", type=int) or request.args.get("rid", type=int)          # the form on the page, before the link that opened it
     if request.method == "POST":
         send = f.get("op") != "save"
-        res = P.manager_submit(rid, f, user, send)
+        signed = not send or bool(f.get("sign"))
+        res = P.manager_submit(rid, f, user, send and signed)
+        if res[0] and not signed:          # nothing typed is lost: kept as a draft
+            res = False, "hrm.perf.err.sign_first"
         _done(res, "hrm.perf.msg.submitted" if send else "hrm.perf.msg.saved")
         if res[0] and P.scan(user, code.strip())[0] == "none":      # a substitute: the worker is theirs only until sent
             return redirect(url_for("hrm.approvals"))
@@ -293,7 +300,8 @@ def _review_page(rid, want_self):
                            pct=calc and calc[2] and P.percent(dict(rv, score=calc[2])),
                            witnesses=witnesses, courses=courses, pips=pips, levels=P.GOAL_LEVELS,
                            can_appeal=level == "self" and not P.appeal_window(rv), appeal_days=P.appeal_days(),
-                           decides=decides,
+                           decides=decides, paper=level == "hr" and P.may_sign_for(user, "signed_on_paper", [rv]),
+                           proxy=level == "manager" and P.may_sign_for(user, "signed_by_proxy", [rv]),
                            active="hrm_me_reviews" if level == "self" else
                            ("hrm_team_appraisals" if level == "manager" else "hrm_perf"))
 
@@ -322,7 +330,10 @@ def sheet(rid):
     if not rv or not level:
         abort(404)
     v = P.view_for(rv, level)
-    return render_template("hrm/perf/sheet.html", rv=v, level=level, sh=P.sheet(v, user),
+    # the line this reader may sign here and now, and what signing it does
+    turn = (("employee", "ack") if level == "self" and rv["status"] == "shared" and not rv["ack_kind"] else
+            ("hr", "signoff") if level == "hr" and any(t["step_key"] == "hr_signoff" for t in P.my_tasks_on(user, rv["wf_instance_id"])) else (None, None))
+    return render_template("hrm/perf/sheet.html", rv=v, level=level, sh=dict(P.sheet(v, user), turn=turn), appeal_days=P.appeal_days(),
                            active={"self": "hrm_me_reviews", "manager": "hrm_team_appraisals"}.get(level, "hrm_perf"))
 
 
@@ -340,6 +351,8 @@ def review_action(rid, action):
            "calibrate": lambda: P.calibrate(rid, f, user, dec),
            "signoff": lambda: P.signoff(rid, user, dec, f.get("reason")),
            "ack": lambda: P.acknowledge(rid, {"kind": "acknowledged", "comment": f.get("comment")}, user),
+           "paper": lambda: P.sign_for(user, "signed_on_paper", [rid]),
+           "proxy": lambda: P.sign_for(user, "signed_by_proxy", [rid], f.get("agreed")),
            "refusal": lambda: P.acknowledge(rid, dict(f.items(), kind="refused_to_sign"), user),
            "appeal": lambda: P.appeal(rid, f, user),
            "appeal_decide": lambda: P.appeal_decide(rid, f, user),
@@ -355,6 +368,8 @@ def review_action(rid, action):
         conn.close()
     if not level:                   # a substitute, once it is sent
         return redirect(url_for("hrm.approvals"))
+    if f.get("page") == "sheet":          # signed on the form itself: back to it, with the signature on its line
+        return redirect(url_for("hrm_perf.sheet", rid=rid))
     return redirect(url_for("hrm_perf.my_review" if level == "self" else "hrm_perf.review", rid=rid))
 
 
@@ -373,7 +388,7 @@ def my_reviews():
                            active="hrm_me_reviews")
 
 
-@bp.route("/team/appraisals")
+@bp.route("/team/appraisals", methods=["GET", "POST"])
 @login_required
 def team():
     user = _u()
@@ -384,11 +399,14 @@ def team():
         conn.close()
     if not team_ok and not P.can(user, PV):
         abort(403)
+    if request.method == "POST":
+        _done(P.sign_for(user, "signed_by_proxy", request.form.getlist("rid"), request.form.get("agreed")), "hrm.perf.msg.signed_for")
+        return redirect(url_for("hrm_perf.team"))
     st = request.args.get("status")
     rows = P.team_reviews(user, st)
     return render_template("hrm/perf/team.html", rows=rows, status=st, statuses=P.STATUSES,
                            pips=[p for p in P.pips_list(user, {}) if p["status"] in ("draft", "active")],
-                           team_ok=team_ok, active="hrm_team_appraisals")
+                           team_ok=team_ok, proxy=P.may_sign_for(user, "signed_by_proxy", rows), active="hrm_team_appraisals")
 
 
 @bp.route("/perf/goals")

@@ -15,6 +15,7 @@
     <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.pips') }}" data-i18n="hrm.perf.tab.pips">Improvement plans</a></div>{% endif %}
 </div>
 {% if not team_ok %}<p class="hre-note" data-i18n="hrm.perf.team.no_team">Nobody reports to you on the employee file.</p>{% endif %}
+{% if proxy %}{{ m.sign_for(proxy, False) }}{% endif %}
 <form method="get" class="hre-acts" style="margin-bottom:12px">
   <div class="field" style="margin:0;min-width:200px"><label for="f_s" class="sr-only" data-i18n="hrm.perf.f.status">Status</label>
     <select id="f_s" name="status" onchange="this.form.submit()"><option value="" data-i18n="hrm.perf.all">All</option>

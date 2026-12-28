@@ -28,6 +28,8 @@
       {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if f.get('dept') == d.id|string }}>{{ m.tx(d) }}</option>{% endfor %}</select></div>
   <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.show">Show</button></div>
 </form>
+{% if paper %}{{ m.sign_for(paper, True) }}
+{% if rows|length == 500 and not f.get('dept') %}<p class="hre-note"><span data-i18n="hrm.perf.bulk.more">The table shows only the first</span> <b><bdi>500</bdi></b>. <span data-i18n="hrm.perf.bulk.more2">Choose a department to see everybody before you decide.</span></p>{% endif %}{% endif %}
 {% if bulk %}{% set cal = bulk.step == 'calibration' %}
 <div class="panel">
   <div class="panel-head"><h3>{% if cal %}<span data-i18n="hrm.perf.bulk.cal">Confirm this whole list together</span>{% else %}<span data-i18n="hrm.perf.bulk.sign">Sign this whole list together</span>{% endif %} · <bdi>{{ '{:,}'.format(bulk.n) }}</bdi></h3></div>
@@ -68,7 +70,7 @@
         <td data-lv-primary><a href="{{ url_for('hrm_perf.review', rid=r.id) }}">{{ r.employee_name }}</a> <span class="muted">{{ r.employee_code }}</span></td>
         <td>{{ r.cycle_ref }} · {{ r.cycle_name }}</td><td>{{ r.department or '—' }}</td><td>{{ r.manager_name or '—' }}</td>
         <td>{{ r.score or '—' }}</td><td>{% if bulk and bulk.step == 'calibration' and bulk.to.get(r.id) %}<span><span class="cst-arrow" aria-hidden="true">→</span> {{ m.scale_label(bulk.scale, bulk.to[r.id]) }}</span>{% elif r.final_rating %}{{ r.final_rating ~ ' · ' ~ r.final_label }}{% else %}—{% endif %}</td>
-        <td>{{ m.st(r.status) }}{% if r.ack_kind == 'refused_to_sign' %} {{ m.st('refused_to_sign') }}{% endif %}</td></tr>
+        <td>{{ m.st(r.status) }}{% if r.ack_kind and r.ack_kind != 'acknowledged' %} {{ m.st(r.ack_kind) }}{% endif %}</td></tr>
     {% else %}<tr><td colspan="7">{{ m.empty('hrm.perf.rv.empty', 'No reviews.') }}</td></tr>{% endfor %}</tbody>
   </table>
 </div>

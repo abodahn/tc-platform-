@@ -170,6 +170,7 @@
     </div>
   </form>
   {% elif level == 'manager' or (level == 'hr' and can('hrm_perf_manage')) %}
+  {% if paper %}{{ m.sign_for(paper, True, act|replace('__', 'paper')) }}{% endif %}{% if proxy %}{{ m.sign_for(proxy, False, act|replace('__', 'proxy')) }}{% endif %}
   <form method="post" action="{{ act|replace('__', 'refusal') }}" class="panel hre-sec">{{ m.csrf() }}
     <div class="panel-head"><h3 data-i18n="hrm.perf.rv.refusal_title">Record a refusal to sign</h3></div>
     <div class="panel-pad">

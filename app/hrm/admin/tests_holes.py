@@ -297,6 +297,9 @@ def scenario(app):
     check("38: ... the new account starts in the chosen language and must choose its own password", tuple(u.values()) == ("tr", 1), u)
     pw = lambda n: one("SELECT password_hash FROM users WHERE username=?", n)["password_hash"]
     old, root = pw(f"{T}.imp"), pw(f"{T}.root")
+    post("root", "/admin/users/add", username=f"{T}.new", password="demo-pass-1", full_name="Demo New", role="hr_manager")
+    ink = [(one("SELECT sig_png FROM users WHERE username=?", f"{T}.{n}") or {}).get("sig_png") or "" for n in ("new", "imp")]
+    check("a new account can sign at once, made on the page or imported", all(x.startswith("data:image/png") for x in ink), [x[:20] for x in ink])
     again = lambda **f: cl("root").post("/admin/users/import", content_type="multipart/form-data", data={
         "_csrf": "tok", "role": "payroll_manager", "pw_mode": "random", "file": (io.BytesIO(
             f"username,full_name,email\n{T}.imp,Demo imp,\n{T}.root,Demo root,\n".encode()), "users.csv"), **f}).get_data(as_text=True)

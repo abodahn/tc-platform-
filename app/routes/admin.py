@@ -11,7 +11,7 @@ from flask import (Blueprint, render_template, request, redirect, url_for,
 from werkzeug.security import generate_password_hash
 
 from config import Config
-from app.db import get_db, log_audit, utcnow
+from app.db import ensure_user_signatures, get_db, log_audit, utcnow
 from app.timefmt import local
 from app.auth import permission_required, current_user
 from app.security import (all_role_choices, ROLES, validate_password,
@@ -319,6 +319,7 @@ def add_user():
             from app.hrm.admin.services import role_changed
             role_changed(conn, current_user(), uid, username, {"role": None}, {"role": role})
             conn.commit()
+            ensure_user_signatures(conn)          # can sign today, not only after the next restart
             log_audit(current_user()["username"], "user_create",
                       f"Created user {username} ({role})", request.remote_addr or "")
             flash("user_added", "success")
@@ -460,6 +461,7 @@ def import_users():
             except Exception:  # noqa: BLE001
                 errors += 1
         conn.commit()
+        ensure_user_signatures(conn)
     finally:
         conn.close()
     log_audit(current_user()["username"], "users_import",
