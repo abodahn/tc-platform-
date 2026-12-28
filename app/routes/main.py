@@ -113,6 +113,11 @@ _SCOPE_OK_BLUEPRINTS = {None, "main", "auth", "sso", "accounts", "api", "garamen
                         "calls", "chat"}
 
 
+# What a line manager needs to rate their people. Each of these pages checks the reporting line itself.
+# my_review is their own result, which they must acknowledge.
+_TEAM_APPRAISAL = {"hrm_perf.rate", "hrm_perf.team", "hrm_perf.review", "hrm_perf.review_action", "hrm_perf.sheet", "hrm_perf.my_review"}
+
+
 @bp.before_app_request
 def _enforce_system_scope():
     """Belt-and-suspenders for scope-locked roles (e.g. itsm_user): block every
@@ -129,6 +134,8 @@ def _enforce_system_scope():
     if request.endpoint in ("hrm_engage.emergency", "hrm_engage.emergency_respond"):
         return
     # ---- end lane H ----
+    if request.endpoint in _TEAM_APPRAISAL:      # a supervisor on such an account still rates their own team
+        return
     return redirect(url_for("main.dashboard"))
 
 
@@ -153,6 +160,8 @@ def _enforce_password_change():
         return
     if request.method == "GET" and request.accept_mimetypes.accept_html:
         flash("pw_must_change", "error")
+        if request.endpoint == "hrm_perf.rate":      # a scanned card: opened again once the password is theirs
+            session["pw_next"] = request.path
         return redirect(url_for("main.profile"))
     return jsonify(error="pw_must_change"), 403
 
@@ -194,9 +203,10 @@ def visible_nav_for(user):
         _hide += _mrep_hidden(user)
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
+        _team = "hrm_team_appraisals" if scope is not None and "hrm_team_appraisals" not in _hide else None   # see _TEAM_APPRAISAL
         for section in NAV:
             items = [it for it in section["items"]
-                     if user_has_permission(user, it[4]) and it[0] not in WIP_KEYS
+                     if it[0] == _team or user_has_permission(user, it[4]) and it[0] not in WIP_KEYS
                      and it[0] not in _hide
                      and (scope is None or it[0] in scope)
                      and (_only is None or it[0] in _only)]
@@ -1109,7 +1119,7 @@ def change_password():
         flash("pw_changed", "success")
     finally:
         conn.close()
-    return redirect(url_for("main.profile"))
+    return redirect(session.pop("pw_next", None) or url_for("main.profile"))
 
 
 # --------------------------------------------------------------------------

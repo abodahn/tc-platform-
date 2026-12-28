@@ -11,7 +11,7 @@
   <h1 data-i18n="hrm.perf.team.title">Team appraisals</h1>
   <div class="sub" data-i18n="hrm.perf.team.sub">Reviews of the people who report to you. Rate them when the review reaches you.</div>
 </div>
-  {% if team_ok %}<div class="hre-acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.cards', team=1) }}" data-i18n="hrm.perf.tab.cards">QR cards</a>
+  {% if team_ok and can('hrm_self') %}<div class="hre-acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.cards', team=1) }}" data-i18n="hrm.perf.tab.cards">QR cards</a>
     <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.pips') }}" data-i18n="hrm.perf.tab.pips">Improvement plans</a></div>{% endif %}
 </div>
 {% if not team_ok %}<p class="hre-note" data-i18n="hrm.perf.team.no_team">Nobody reports to you on the employee file.</p>{% endif %}

@@ -17,7 +17,7 @@ import io
 import json
 import time
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.db import get_db, utcnow
@@ -26,7 +26,7 @@ from app.hrm import contracts as C_
 from app.hrm.core import services as S
 from app.hrm.dbx import bulk_insert
 from app.hrm.recruit import common as RC
-from app.security import user_has_permission
+from app.security import system_scope, user_has_permission
 from app.services.reports import _cell
 
 PV, PM, PA = "hrm_perf_view", "hrm_perf_manage", "hrm_perf_approve"
@@ -1367,9 +1367,10 @@ def bulk_approve(user, f, form):
             return True, (done, len(todo) - i, " ".join(map(str, rung)))
         if cal:
             conn = get_db()
-            try:            # still the same score, and nobody has rated it since it was read
-                if not _set_final(conn, user, r["id"], r["score"], r["rating"], note, " AND status='calibration' AND score=? AND COALESCE(calibrated_at,'')=?",
-                                  r["score"], r["rated"]):
+            try:            # still the same score, nobody has rated it since it was read, and no other HR user is confirming it right now
+                if not _set_final(conn, user, r["id"], r["score"], r["rating"], note, " AND status='calibration' AND score=? AND COALESCE(calibrated_at,'')=? "
+                                  "AND NOT (COALESCE(calibrated_by,0)<>? AND COALESCE(calibrated_at,'') BETWEEN ? AND ?)", r["score"], r["rated"], user["id"],
+                                  (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S"), utcnow()):
                     continue
                 conn.commit()
             finally:
@@ -2270,7 +2271,7 @@ def export_csv(user, f):
 
 def nav_hidden(user):
     """'Team appraisals' is for a reporting-line manager (or HR performance); hide it otherwise."""
-    if not can(user, "hrm_self") or can(user, PV):
+    if can(user, PV) or not (can(user, "hrm_self") or system_scope(user)):
         return ()
     conn = get_db()
     try:

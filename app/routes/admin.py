@@ -406,6 +406,7 @@ def import_users():
     role = (request.form.get("role") or "itsm_user").strip()
     mode = request.form.get("pw_mode") or "random"
     shared = request.form.get("shared_password") or ""
+    lang = request.form.get("lang") if request.form.get("lang") in ("ar", "tr") else "en"
     if role not in valid_roles:
         role = "itsm_user"
     if not (fs and fs.filename):
@@ -421,12 +422,11 @@ def import_users():
             return redirect(url_for("admin.import_users"))
 
     import secrets as _secrets
-    import string as _string
     import io as _io
     import csv as _csv
     import base64 as _b64
     from app.hrm.admin.services import role_changed
-    alphabet = _string.ascii_letters + _string.digits + "!@#$%*?"
+    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"      # handed out on paper, typed on a phone: no l/1/I, o/0/O, capitals or signs
     now = utcnow()
     created = skipped = errors = 0
     creds, seen = [], set()
@@ -443,9 +443,9 @@ def import_users():
                     continue
                 pw = shared if mode == "shared" else "".join(_secrets.choice(alphabet) for _ in range(12))
                 uid = conn.execute(
-                    "INSERT INTO users (username,password_hash,full_name,email,role,created_at) "
-                    "VALUES (?,?,?,?,?,?)",
-                    (u, generate_password_hash(pw), r["full_name"] or u, r["email"], role, now)).lastrowid
+                    "INSERT INTO users (username,password_hash,full_name,email,role,lang_pref,must_change_password,created_at) "
+                    "VALUES (?,?,?,?,?,?,1,?)",
+                    (u, generate_password_hash(pw), r["full_name"] or u, r["email"], role, lang, now)).lastrowid
                 role_changed(conn, current_user(), uid, u, {"role": None}, {"role": role})    # HR hears of HR roles
                 created += 1
                 if mode != "shared":

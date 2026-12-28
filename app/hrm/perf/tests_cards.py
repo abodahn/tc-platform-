@@ -163,6 +163,39 @@ def run():
         check("the worker's own card opens their own review", r.status_code == 302 and "/hr/me/appraisal/" in r.headers["Location"])
         check("a worker with an account rates themself first", "hrm.perf.rate.wait" in get("q.m1", "W-4")[1])
 
+        # ---- a manager whose account is locked to the IT desk (most office accounts are) ------------------------------
+        sql("UPDATE users SET role='itsm_user' WHERE username IN ('q.m1','q.plain')")
+        desk = client("q.m1")
+        at = lambda u, cl=desk: (lambda r: (r.status_code, r.headers.get("Location", "")))(cl.get(u, headers={"Accept": "text/html"}))
+        check("a locked account opens the form of its own people and the team list, nobody else's",
+              (get("q.m1", "W-2")[0], get("q.m1", "W-3")[0], at("/hr/team/appraisals")[0], at(f"/hr/perf/appraisals/{rid['W-2']}/sheet")[0],
+               at(f"/hr/perf/appraisals/{rid['W-3']}/sheet")[0]) == (200, 404, 200, 200, 404))
+        check("and nothing else of HR", all(at(u)[0] == 302 and "/hr" not in at(u)[1] for u in ("/hr/employees", "/hr/perf/cycles", "/hr/perf/cards", "/hr/directory", "/hr/me")))
+        from app.routes.main import visible_nav_for
+        menu = lambda un: [it[0] for sec in visible_nav_for(U(un)) for it in sec["items"]]
+        check("its menu gains the team's appraisals and nothing else", ("hrm_team_appraisals" in menu("q.m1"), "hrm_team_appraisals" in menu("q.plain"),
+              set(menu("q.m1")) - set(menu("q.plain"))) == (True, False, {"hrm_team_appraisals"}), (menu("q.m1"), menu("q.plain")))
+        check("a locked account without a team opens nothing", (get("q.plain", "W-2")[0], at("/hr/team/appraisals", client("q.plain"))[0]) == (404, 403))
+        desk.post("/hr/rate/W-2", data=form(*[3] * 11, rid=rid["W-2"], op="save"))
+        check("and it can save marks", sql("SELECT COUNT(*) AS n FROM hrm_appr_scores WHERE review_id=? AND manager_rating=3", rid["W-2"])[0]["n"] == 11)
+        sql("UPDATE hrm_appr_scores SET manager_rating=NULL WHERE review_id=?", rid["W-2"])
+
+        # the first day: signs in with the employee code from the paper, chooses a password, is back on the card that was scanned
+        from werkzeug.security import generate_password_hash
+        from app.accounts.services import find_login_user
+        sql("UPDATE users SET must_change_password=1, password_hash=? WHERE username='q.m1'", generate_password_hash("start-2345"))
+        first = at("/hr/rate/W-2"), at("/profile")
+        r = desk.post("/profile/password", data={"_csrf": "tok", "current_password": "start-2345", "new_password": "mine-2345", "confirm_password": "mine-2345"})
+        check("after the forced password change the scanned card opens by itself",
+              (first[0][1], first[1][0], r.headers["Location"], at("/hr/rate/W-2")[0]) == ("/profile", 200, "/hr/rate/W-2", 200), (first, r.headers))
+        sql("UPDATE users SET username='90017' WHERE username='q.m1'")
+        sql("UPDATE users SET employee_id='90017' WHERE username='q.od'")
+        who = lambda x: (find_login_user(x) or {"id": None})["id"]
+        check("a code signs in its own account though somebody typed it as theirs, in Arabic digits too; an empty name finds nobody",
+              (who("90017"), who("٩٠٠١٧"), who(" ")) == (uid["q.m1"], uid["q.m1"], None))
+        sql("UPDATE users SET username='q.m1', session_epoch=0 WHERE username='90017'")
+        sql("UPDATE users SET role='normal_user' WHERE username IN ('q.m1','q.plain')")
+
         # ---- filling it -----------------------------------------------------------------
         sql("INSERT INTO hrm_att_month_totals (employee_id, period, worked_days, absent_days, unpaid_leave_days, penalties_days, "
             "late_minutes) VALUES (?,?,'20','1.5','0','2',30)", emp["W-2"], "2026-03")
@@ -541,7 +574,22 @@ def run():
               for c in ("B-1", "B-2", "B-3")) and rv("B-4")["status"] == "pending_signoff" and len({x["sig_ref"] for x in sql(
                   "SELECT sig_ref FROM hrm_wf_tasks WHERE step_key='hr_signoff' AND sig_ref IS NOT NULL AND instance_id IN (?,?,?)", *[rv(c)["wf_instance_id"] for c in ("B-1", "B-2", "B-3")])}) == 3)
 
+        page = lambda un: client(un).get(f"/hr/perf/appraisals/{rid['B-1']}").get_data(as_text=True).split('name="witness_employee_id"')[-1].split("</select>")[0]
+        sql("UPDATE users SET role='itsm_user' WHERE username='q.m1'")
+        mate, far = f'value="{emp["B-2"]}"', f'value="{emp["QM-3"]}"'
+        d1 = sql("SELECT dept_id FROM prob_employees WHERE id=?", emp["B-1"])[0]["dept_id"]
+        check("a manager picks a witness from the worker's own department only; HR from everybody", d1 and (mate in page("q.m1"), far in page("q.m1"), far in page("q.hrm")) == (True, False, True),
+              (d1, page("q.m1")[:300]))
+        sql("UPDATE users SET role='normal_user' WHERE username='q.m1'")
+
         rate("B-7")
+        from app.db import utcnow
+        sql("UPDATE hrm_appr_reviews SET final_rating=1, calibrated_by=?, calibrated_at=? WHERE id=?", uid["q.hrm"], utcnow(), rid["B-7"])
+        f7 = {"cycle": bc, "status": "calibration"}
+        t7 = str(next(r["task"] for r in P.bulk(U("q.od"), f7)["rows"] if r["id"] == rid["B-7"]))
+        check("a review another HR user is confirming this very moment is left to them", P.bulk_approve(U("q.od"), f7, {"note": "Mine", "tasks": t7}) == (False, "hrm.perf.err.bulk_none")
+              and (rv("B-7")["final_rating"], rv("B-7")["status"]) == (1, "calibration"))
+        sql("UPDATE hrm_appr_reviews SET final_rating=NULL, calibrated_by=NULL, calibrated_at=NULL WHERE id=?", rid["B-7"])
         who, gate, out = [U("q.od"), U("q.hrm")], threading.Barrier(2), []
 
         def both_go(u):

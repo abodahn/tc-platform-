@@ -287,11 +287,13 @@ def scenario(app):
     last = b and b["id"]
     post("it", f"/admin/registrations/{uid['ppm']}/role", role="hr_personnel_manager")
     check("37: ... nothing changed, nothing told", bell("hrm", f"%department limit of {T}.ppm%")["id"] == last)
-    r = post("root", "/admin/users/import", role="payroll_manager", pw_mode="random", file=(io.BytesIO(
+    r = post("root", "/admin/users/import", role="payroll_manager", pw_mode="random", lang="tr", file=(io.BytesIO(
         f"username,full_name,email\n{T}.imp,Demo imp,{T}.imp@example.invalid\n".encode()), "users.csv"))
     b = bell("hrm", f"%{T}.imp%")
     check("38: an HR role given by the user import is told to HR", one("SELECT id FROM users WHERE username=?", f"{T}.imp") and b
           and "payroll_manager" in b["message"] and audit(f"{T}.imp%payroll_manager%"), (r, b))
+    u = one("SELECT lang_pref, must_change_password FROM users WHERE username=?", f"{T}.imp")
+    check("38: ... the new account starts in the chosen language and must choose its own password", tuple(u.values()) == ("tr", 1), u)
 
     # ---- 39: a highly confidential case about the only HR manager ------------------------------------------------------------------------
     post("er", "/hr/er/cases/new", case_type="general", employee_id=str(emp["HRM"]), title="Demo complaint", severity="high",

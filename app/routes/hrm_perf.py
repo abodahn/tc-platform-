@@ -271,9 +271,11 @@ def _review_page(rid, want_self):
         if (level == "self") != want_self:
             return redirect(url_for("hrm_perf.my_review" if level == "self" else "hrm_perf.review", rid=rid))
         steps = P.open_steps(conn, rv)
-        witnesses = [] if level == "self" else [dict(r) for r in conn.execute(
+        # HR picks from everybody; a manager from the worker's own department, never the whole factory's names and codes
+        witnesses = [] if level == "self" or rv["status"] != "shared" else [dict(r) for r in conn.execute(
             "SELECT id, employee_code, employee_name FROM prob_employees WHERE COALESCE(is_deleted,0)=0 AND id!=? "
-            "ORDER BY employee_code LIMIT 20000", (rv["employee_id"],))]
+            + ("" if level == "hr" else "AND dept_id=(SELECT dept_id FROM prob_employees WHERE id=?) ")
+            + "ORDER BY employee_code LIMIT 20000", (rv["employee_id"],) * (1 if level == "hr" else 2))]
         try:
             courses = [dict(r) for r in conn.execute("SELECT id, code, title_en, title_ar, title_tr FROM hrm_courses "
                                                      "WHERE active=1 ORDER BY code")]

@@ -29,6 +29,10 @@
       </div>
     </div>
     <div class="field mt-2">
+      <label for="imp_lang">Language they start in</label>
+      <select id="imp_lang" name="lang" style="max-width:220px"><option value="en">English</option><option value="ar">العربية</option><option value="tr">Türkçe</option></select>
+    </div>
+    <div class="field mt-2">
       <label>Initial password</label>
       <label class="flex gap center" style="cursor:pointer;font-weight:400;font-size:13.5px">
         <input type="radio" name="pw_mode" value="random" checked>
@@ -39,7 +43,7 @@
         <span>Use one shared starter password:</span>
         <input name="shared_password" placeholder="e.g. TCitsm@2026" style="max-width:220px">
       </label>
-      <div class="muted mt-1" style="font-size:12px">Users change their password after first login (Profile → Security).</div>
+      <div class="muted mt-1" style="font-size:12px">Users must choose their own password at first sign-in.</div>
     </div>
     <div class="flex gap wrap mt-3">
       <button class="btn btn-primary" type="submit">Import users</button>
@@ -68,7 +72,7 @@
          href="data:text/csv;base64,{{ result.cred_b64 }}">Download credentials CSV</a>
     </div>
     {% elif result.shared %}
-    <div class="muted mt-3" style="font-size:13px">All new users share the starter password you entered — have them change it after first login.</div>
+    <div class="muted mt-3" style="font-size:13px">All new users share the starter password you entered; each must choose their own at first sign-in.</div>
     {% endif %}
   </div>
 </div>

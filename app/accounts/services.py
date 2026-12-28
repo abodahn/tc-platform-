@@ -567,8 +567,7 @@ def forgot_password(identifier):
         return  # still neutral to the caller
     conn = get_db()
     try:
-        u = conn.execute("SELECT * FROM users WHERE LOWER(email)=? OR LOWER(username)=? OR employee_id=?",
-                         (ident, ident, identifier.strip())).fetchone()
+        u = find_login_user(identifier)      # the same account the sign-in page would open
         if not u:
             return
         u = dict(u)
@@ -651,13 +650,20 @@ def reset_password(raw, pw, pw2):
 # ==========================================================================
 # Login helpers (used by routes/auth.py — additive, does not replace login)
 # ==========================================================================
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)
+
+
 def find_login_user(identifier):
-    ident = (identifier or "").strip()
+    ident = (identifier or "").strip().translate(_AR_DIGITS)      # an employee code typed on an Arabic keyboard
     low = ident.lower()
+    if not ident:       # would match the first account that has no email
+        return None
     conn = get_db()
     try:
-        return conn.execute("SELECT * FROM users WHERE LOWER(username)=? OR LOWER(email)=? OR employee_id=?",
-                            (low, low, ident)).fetchone()
+        # the username wins: anyone may type someone else's code as their employee_id when they register
+        return conn.execute("SELECT * FROM users WHERE LOWER(username)=? OR LOWER(email)=? OR employee_id=? "
+                            "ORDER BY CASE WHEN LOWER(username)=? THEN 0 WHEN LOWER(email)=? THEN 1 ELSE 2 END, id",
+                            (low, low, ident, low, low)).fetchone()
     finally:
         conn.close()
 
