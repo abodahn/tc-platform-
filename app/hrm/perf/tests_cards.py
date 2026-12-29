@@ -636,11 +636,11 @@ def run():
 
         def rings(boss, read):
             """How many bells the sign-off of B-2 leaves for each manager; nothing is kept."""
-            conn = get_db()
+            hrm_, conn = U("q.hrm"), get_db()          # read first: on PostgreSQL its commit would keep what is undone below
             try:
                 conn.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", (emp[boss], emp["B-2"]))
                 conn.execute("UPDATE notifications SET is_read=?, ext_key=ext_key || ':1' WHERE ext_key LIKE 'hrm:perf:proxy:%'", (read,))
-                P._post_hook(conn, {"status": "completed"}, {"review_id": rid["B-2"]}, "hr_signoff", "approve", U("q.hrm"), {})
+                P._post_hook(conn, {"status": "completed"}, {"review_id": rid["B-2"]}, "hr_signoff", "approve", hrm_, {})
                 return [conn.execute("SELECT COUNT(*) AS n FROM notifications WHERE target_user=? AND ext_key LIKE 'hrm:perf:proxy:%'", (u,)).fetchone()["n"] for u in ("q.m1", "q.m2")]
             finally:
                 conn.rollback()

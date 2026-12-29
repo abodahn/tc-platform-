@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS hrm_appr_reviews (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     cycle_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
     manager_employee_id INTEGER, onb_plan_id INTEGER,
-    status TEXT DEFAULT 'self_review',       -- self_review / manager_review / calibration / pending_signoff /
+    status TEXT DEFAULT 'self_review',       -- self_review / manager_review / manager_confirm / calibration / pending_signoff /
                                              -- shared / appealed / completed / cancelled
     self_comment TEXT, self_submitted_at TEXT,
     manager_comment TEXT, manager_submitted_at TEXT, manager_user_id INTEGER,
@@ -249,6 +249,11 @@ def create_and_seed(conn):
     for table, col, typ in _ADDED_COLUMNS:   # additive: DBs created before these columns existed
         if have[table] and col not in have[table]:
             _try(conn, f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    # an appraisal already open keeps the steps it started with: it gets the one where the manager above confirms
+    from app.hrm.processes import PROCESSES
+    now_ = PROCESSES["p7a_appraisal"]
+    _try(conn, "UPDATE hrm_wf_instances SET definition_json=?, version=? WHERE process_key='p7a_appraisal' AND status='open' AND version<2",
+         (json.dumps(now_), now_["version"]))
     # days to appeal after the acknowledgement: empty until HR decides = only while the cycle is open
     _try(conn, "INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)",
          ("perf.appeal_days", "", utcnow(), "system"))

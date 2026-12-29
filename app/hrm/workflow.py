@@ -196,9 +196,9 @@ def _subject_users(conn, emp):
     return _subject_map(conn, [emp]).get(emp, set())
 
 
-def _blocked(conn, inst, ctx):
-    """Users who may never decide this case: the requester and the subject employee."""
-    return {u for u in {inst["requester_user_id"]} if u} | _subject_users(conn, _subject_employee(inst, ctx))
+def _blocked(conn, inst, ctx, step=None):
+    """Users who may never decide this case: the requester (but see _LINE) and the subject employee."""
+    return {u for u in {inst["requester_user_id"]} if u and (inst["process_key"], step) != _LINE} | _subject_users(conn, _subject_employee(inst, ctx))
 
 
 def outside_dept(conn, emps):
@@ -244,7 +244,9 @@ def _bars(conn, tasks):
     for t in tasks:
         bar = set(subj.get(emp[t["id"]], ()))
         if t["kind"] == "decision":
-            bar |= {t["requester_user_id"]} | rated.get(t["instance_id"], set()) | {u for s, u in done.get(t["instance_id"], ()) if s != t["step_key"]}
+            bar |= rated.get(t["instance_id"], set())
+            if (t["process_key"], t["step_key"]) != _LINE:
+                bar |= {t["requester_user_id"]} | {u for s, u in done.get(t["instance_id"], ()) if s not in (t["step_key"], _LINE[1])}
         else:
             bar.discard(t["assignee_user_id"])
             bar |= {u for s, u in done.get(t["instance_id"], ()) if s in other(t)}
@@ -278,6 +280,9 @@ def _bar(conn, inst, *step):
 # (process, work step): the decisions whose signer never does that work too: one person must not approve a
 # loan (as a delegate, say) and pay it out. Not the monthly payroll: there Finance does both by design.
 _OTHER_HAND = {("p23a_advance", "disburse"): ("payroll_manager",)}
+# The manager above who confirms a supervisor's marks speaks for the line, not for HR: it bars them from no HR step and no HR
+# step bars them from it. Nor does having been the direct manager when the cycle was launched (the instance's requester).
+_LINE = ("p7a_appraisal", "manager_confirm")
 
 
 # --- stand-ins: role map + backup roles --------------------------------------------------
@@ -355,6 +360,7 @@ def _signed_before(conn, inst, ctx, step, rmap):
 
 
 _SIGNED_WHY = "already approved or raised by the same person"
+_NOBODY_WHY = "nobody who may take it"
 
 
 def _active(conn, uid):
@@ -366,6 +372,14 @@ def _manager_of(conn, emp_id):
         return None
     r = conn.execute("SELECT manager_employee_id FROM prob_employees WHERE id=?", (emp_id,)).fetchone()
     return _user_of_employee(conn, r["manager_employee_id"]) if r else None
+
+
+def _manager_above(conn, emp_id):
+    """The account of the direct manager's own manager, for somebody nobody reports to; None for who leads people."""
+    r = conn.execute("SELECT m.manager_employee_id AS up FROM prob_employees e JOIN prob_employees m ON m.id=e.manager_employee_id "
+                     "WHERE e.id=? AND NOT EXISTS (SELECT 1 FROM prob_employees x WHERE x.manager_employee_id=e.id AND COALESCE(x.is_deleted,0)=0 "
+                     "AND (x.employment_status='active' OR (x.employment_status IS NULL AND COALESCE(x.active,1)=1)))", (emp_id,)).fetchone()
+    return _user_of_employee(conn, r["up"]) if r else None
 
 
 def _resolve(conn, inst, ctx, assignee, fallback=None):
@@ -381,6 +395,8 @@ def _resolve(conn, inst, ctx, assignee, fallback=None):
         uid = _user_of_employee(conn, subj_emp)
     elif assignee == "manager_of:subject":
         uid = _manager_of(conn, subj_emp)
+    elif assignee == "manager_above:subject":
+        uid = _manager_above(conn, subj_emp)
     elif assignee == "manager_of:requester":
         uid = _manager_of(conn, _employee_of_user(conn, inst["requester_user_id"]))
     return (uid, None) if uid else (None, fallback or "hr_manager")
@@ -492,6 +508,12 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
             _log(conn, inst["id"], "skip", "system", key, step["on_approve"], step.get("condition"))
             last, key = step, step["on_approve"]
             continue
+        if step.get("optional"):
+            uid = _resolve(conn, inst, ctx, step["assignee"])[0]
+            if not uid or uid in _bar(conn, dict(inst, context_json=json.dumps(ctx)), step["kind"], key, uid, step["assignee"]):
+                _log(conn, inst["id"], "skip", "system", key, step["on_approve"], f"{step['assignee']}: {_NOBODY_WHY}")
+                last, key = step, step["on_approve"]
+                continue
         rmap = role_map(conn)
         if not grp and _signed_before(conn, inst, ctx, step, rmap):
             _log(conn, inst["id"], "skip", "system", key, step["on_approve"], f"{step['assignee']}: {_SIGNED_WHY}")
@@ -502,7 +524,7 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
         for m in live:
             uid, role = _resolve(conn, inst, ctx, m["assignee"], m.get("fallback_role"))
             now_inst, named = dict(inst, context_json=json.dumps(ctx)), None
-            if m["kind"] == "task" and not m["assignee"].startswith("role:"):
+            if (m["kind"] == "task" or (inst["process_key"], m["key"]) == _LINE) and not m["assignee"].startswith("role:"):
                 was = conn.execute("SELECT assignee_user_id AS uid, named_by FROM hrm_wf_tasks WHERE instance_id=? AND step_key=? "
                                    "ORDER BY id DESC LIMIT 1", (inst["id"], m["key"])).fetchone()
                 if was and was["named_by"] and _active(conn, was["uid"]) and \
@@ -600,8 +622,11 @@ def _ring(conn, inst, title, task_id, who, again=""):
           f"{label} — nobody can act on this step, move it to someone", _record_link(inst), "warning")
 
 
-def _flush(outbox, inst_id, title, notify_end_to=(), reason=None, done_to=None):
-    """Bell rows after the commit, so a failed insert can never undo the transition."""
+def _flush(outbox, inst_id, title, notify_end_to=(), reason=None, done_to=None, rung=None):
+    """Bell rows after the commit, so a failed insert can never undo the transition. rung: see act()."""
+    if rung is not None:
+        outbox = [(tid, key, who and set(who) - rung) for tid, key, who in outbox if not who or set(who) - rung]
+        rung.update(*(x[2] or () for x in outbox))
     if not outbox and not notify_end_to and not done_to:
         return
     conn = get_db()
@@ -637,14 +662,14 @@ def _own(conn, inst, t, uid):
         conn, inst, json.loads(inst["context_json"] or "{}"), t["assignee_scope"] or "role:")[0])
 
 
-def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None, named=None):
+def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None, named=None, rung=None):
     """Hand one open task to user `uid`, or (none given / not allowed) to `role` or its backups.
-    named = the HR user who chose this very person (an automatic move leaves it empty).
+    named = the HR user who chose this very person (an automatic move leaves it empty). rung: see act().
     Never to the subject, the requester (but see _own), `skip`, or whoever decided another step. False = already closed."""
     from .processes import PROCESSES
     ctx = json.loads(inst["context_json"] or "{}")
     bar = _bar(conn, inst, t["kind"], t["step_key"], uid, t["assignee_scope"]) | set(skip) | (
-        set() if _own(conn, inst, t, uid) else _blocked(conn, inst, ctx))
+        set() if _own(conn, inst, t, uid) else _blocked(conn, inst, ctx, t["step_key"]))
     who = {uid}
     if uid in bar or not _active(conn, uid):
         uid = None
@@ -657,6 +682,11 @@ def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None, named=No
     old = names.get(t["assignee_user_id"]) or f"role:{t['assignee_role']}"
     _log(conn, inst["id"], "reassign", actor, t["step_key"], t["step_key"],
          f"{old} -> {names[uid] if uid else 'role:' + role}: {reason}", t["id"])
+    if rung is not None and who:
+        who = set(who) - rung
+        rung |= who
+        if not who:
+            return True
     _ring(conn, inst, PROCESSES.get(inst["process_key"], {}).get("title", inst["process_key"]), t["id"], who,
           again or f":m{utcnow()}")
     return True
@@ -667,19 +697,23 @@ def reassign_tasks(conn, from_user_id, reason, actor, to_user_id=None, to_role="
     longer manages `employee_id`) to `to_user_id`, else to `to_role`. With employee_id only the cases
     about that employee; with by_link only the steps they got through the link to an employee file. Never to the
     subject or the requester. Each move is logged on the instance and
-    the new holder is belled. The caller commits. Returns how many tasks moved."""
+    the new holder is belled. A confirmation by the manager above that nobody is named for stays where it is: whoever takes that
+    place on the file gets it, else the sweep sends it on to HR. The caller commits. Returns how many tasks moved."""
     actor = actor.get("username") if isinstance(actor, dict) else actor
-    n = 0
+    n, rung = 0, set()
     for t in conn.execute("SELECT t.* FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON i.id=t.instance_id "
                           "WHERE t.status='open' AND i.status='open' AND t.assignee_user_id=? " + (
                               "AND t.named_by IS NULL AND t.assignee_scope IN ('manager_of:subject','manager_of:requester',"
-                              "'subject_employee') " if by_link else "") + "ORDER BY t.id",
-                          (from_user_id,)).fetchall():
+                              "'manager_above:subject','subject_employee') " if by_link else
+                              "" if to_user_id else "AND (t.named_by IS NOT NULL OR COALESCE(t.assignee_scope,'')<>'manager_above:subject') ") + (
+                              "AND (i.subject_type<>'employee' OR i.subject_id=?) " if employee_id is not None else "") + "ORDER BY t.id",
+                          (from_user_id,) + ((employee_id,) if employee_id is not None else ())).fetchall():
         inst = _load(conn, t["instance_id"])
         if employee_id is not None and \
                 _subject_employee(inst, json.loads(inst["context_json"] or "{}")) != int(employee_id):
             continue
-        n += bool(_move(conn, inst, t, reason, actor, to_user_id, to_role, skip={from_user_id}))
+        n += bool(_move(conn, inst, t, reason, actor, to_user_id, to_role, skip={from_user_id},
+                        rung=rung if t["step_key"] == _LINE[1] else None))       # hundreds of them: one bell
     return n
 
 
@@ -819,7 +853,7 @@ def act(task_id, user, decision, reason=None, data=None, rung=None):
         gate = t["kind"] == "decision"
         step_ = _as_task(inst, t["kind"], t["step_key"], t["assignee_user_id"], t["assignee_scope"])
         bar, far = _bars(conn, [step_])[0], _outside(conn, [step_])[0]
-        blocked = _blocked(conn, inst, ctx) if gate else bar - far
+        blocked = _blocked(conn, inst, ctx, t["step_key"]) if gate else bar - far
         if user["id"] in blocked:
             mine = gate or user["id"] in _subject_users(conn, _subject_employee(inst, ctx))
             return {"ok": False, "error": "self_approval" if mine else "hrm.msg.already_decided"}
@@ -907,10 +941,7 @@ def act(task_id, user, decision, reason=None, data=None, rung=None):
         raise
     finally:
         conn.close()
-    if rung is not None:
-        outbox = [(tid, key, who and set(who) - rung) for tid, key, who in outbox if not who or set(who) - rung]
-        rung.update(*(x[2] or () for x in outbox))
-    _flush(outbox, inst["id"], defn["title"], notify_end_to, reason, done_to)
+    _flush(outbox, inst["id"], defn["title"], notify_end_to, reason, done_to, rung)
     return {"ok": True, "instance": state(inst["id"])}
 
 
@@ -1002,16 +1033,20 @@ def daily_sweep():
         stuck = _stuck(conn, rows, rmap)
         for t in _with_titles(x for x in rows if x["id"] in stuck):
             inst = _load(conn, t["instance_id"])
-            bar = _bar(conn, inst, t["kind"], t["step_key"]) | _blocked(conn, inst, json.loads(inst["context_json"] or "{}"))
+            bar = _bar(conn, inst, t["kind"], t["step_key"]) | _blocked(conn, inst, json.loads(inst["context_json"] or "{}"), t["step_key"])
             role = desk(t) or "hr_manager"
             defn, ctx, box = json.loads(inst["definition_json"]), json.loads(inst["context_json"] or "{}"), []
             step = _steps(defn).get(t["step_key"])
-            if step and _signed_before(conn, inst, ctx, step, rmap):
-                conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE id=? AND status='open'", (t["id"],))
+            optional = step and step.get("optional")
+            if step and (optional or _signed_before(conn, inst, ctx, step, rmap)):
+                if not (conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE id=? AND status='open'", (t["id"],)).rowcount or 0):
+                    continue                                    # somebody closed it since the list was read
                 _log(conn, inst["id"], "skip", "system", t["step_key"], step["on_approve"],
-                     f"{step['assignee']}: {_SIGNED_WHY}", t["id"])
+                     f"{step['assignee']}: {_NOBODY_WHY if optional else _SIGNED_WHY}", t["id"])
                 _enter(conn, inst, defn, ctx, step["on_approve"], "system", t["step_key"], box, _settings())
-                closed.append((box, inst, t["process_title"]))
+                if optional and HOOKS.get(inst["process_key"]):          # the case goes on: its record follows
+                    HOOKS[inst["process_key"]](conn, _load(conn, inst["id"]), ctx, t["step_key"], "approve", {"id": None, "username": "system"}, {})
+                closed.append((box, inst, t["process_title"], None if optional else inst["requester_user_id"]))
             elif _backup(conn, role, bar, rmap, t["process_key"], t["kind"])[1]:
                 moved += _move(conn, inst, t, "nobody could act on this step", "system", None, role)
             else:
@@ -1045,8 +1080,9 @@ def daily_sweep():
         raise
     finally:
         conn.close()
-    for box, inst, title in closed:             # every step of _CLOSED_BY_STAND_IN is the last one: approved
-        _flush(box, inst["id"], title, done_to=inst["requester_user_id"])
+    rung = set()
+    for box, inst, title, done_to in closed:             # every step of _CLOSED_BY_STAND_IN is the last one: approved
+        _flush(box, inst["id"], title, done_to=done_to, rung=rung)
     return moved + len(closed) + len(mine) + len(over)
 
 

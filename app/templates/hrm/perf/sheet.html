@@ -13,9 +13,10 @@
   <div class="sub">{{ m.st(rv.status) }}</div></div>
   <button class="btn btn-primary btn-sm" onclick="print()" data-i18n="hrm.perf.sheet.print">Print the form</button></div>
 {#- the button on the reader's own line of the form, when it is their turn to sign #}
-{% macro turn() %}<form method="post" class="sh-no" data-once action="{{ url_for('hrm_perf.review_action', rid=rv.id, action=sh.turn[1]) }}">{{ m.csrf() }}<input type="hidden" name="page" value="sheet"><input type="hidden" name="decision" value="approve">
+{% macro turn() %}<form method="post" class="sh-no" data-once action="{{ url_for('hrm_perf.review_action', rid=rv.id, action=sh.turn[1]) }}">{{ m.csrf() }}<input type="hidden" name="page" value="sheet"><input type="hidden" name="task" value="{{ sh.task or '' }}"><input type="hidden" name="decision" value="approve">
   <button>{{ p.say(sh, 'sign_here') }}</button>
   {% if level == 'self' %}{% if appeal_days %}<small><span data-i18n="hrm.perf.rv.ack_hint_days">Acknowledging means you have read it, not that you agree. Days you then have to appeal:</span> <b><bdi>{{ appeal_days }}</bdi></b></small>{% else %}<small data-i18n="hrm.perf.rv.ack_hint">Acknowledging means you have read it, not that you agree. You can still appeal while the cycle is open.</small>{% endif %}
+  {% elif sh.turn[1] == 'confirm' %}<small data-i18n="hrm.perf.up.sign_hint">Your name and signature go on the manager's line of the form, then HR reviews it.</small>
   {% else %}<small data-i18n="hrm.perf.rv.sign_hint">Signing off shares the review with the employee. You cannot sign off a review you calibrated or manage.</small>{% endif %}</form>{% endmacro %}
 <div class="sh-wrap">{{ p.sheet(rv, sh, button=turn) }}</div>
 </div>

@@ -25,7 +25,7 @@ from app.hrm.perf import services as P
 bp = Blueprint("hrm_perf", __name__, url_prefix="/hr")
 PV, PM, PA = P.PV, P.PM, P.PA
 REVIEW_ACTIONS = ("goal", "self", "manager", "calibrate", "signoff", "ack", "refusal", "appeal", "appeal_decide",
-                  "cancel", "skip_self", "paper", "proxy")
+                  "cancel", "skip_self", "paper", "proxy", "confirm")
 
 
 def _u():
@@ -331,9 +331,11 @@ def sheet(rid):
         abort(404)
     v = P.view_for(rv, level)
     # the line this reader may sign here and now, and what signing it does
+    mine = {t["step_key"]: t["id"] for t in P.my_tasks_on(user, rv["wf_instance_id"])}
     turn = (("employee", "ack") if level == "self" and rv["status"] == "shared" and not rv["ack_kind"] else
-            ("hr", "signoff") if level == "hr" and any(t["step_key"] == "hr_signoff" for t in P.my_tasks_on(user, rv["wf_instance_id"])) else (None, None))
-    return render_template("hrm/perf/sheet.html", rv=v, level=level, sh=dict(P.sheet(v, user), turn=turn), appeal_days=P.appeal_days(),
+            ("manager", "confirm") if "manager_confirm" in mine else
+            ("hr", "signoff") if level == "hr" and "hr_signoff" in mine else (None, None))
+    return render_template("hrm/perf/sheet.html", rv=v, level=level, sh=dict(P.sheet(v, user), turn=turn, task=mine.get("manager_confirm")), appeal_days=P.appeal_days(),
                            active={"self": "hrm_me_reviews", "manager": "hrm_team_appraisals"}.get(level, "hrm_perf"))
 
 
@@ -349,6 +351,7 @@ def review_action(rid, action):
            "self": lambda: P.self_submit(rid, f, user, submit),
            "manager": lambda: P.manager_submit(rid, f, user, submit),
            "calibrate": lambda: P.calibrate(rid, f, user, dec),
+           "confirm": lambda: P.confirm(rid, user, dec, f.get("reason"), f.get("task")),
            "signoff": lambda: P.signoff(rid, user, dec, f.get("reason")),
            "ack": lambda: P.acknowledge(rid, {"kind": "acknowledged", "comment": f.get("comment")}, user),
            "paper": lambda: P.sign_for(user, "signed_on_paper", [rid]),
@@ -358,8 +361,10 @@ def review_action(rid, action):
            "appeal_decide": lambda: P.appeal_decide(rid, f, user),
            "cancel": lambda: P.review_cancel(rid, f, user),
            "skip_self": lambda: P.skip_self(rid, f, user)}[action]()
-    _done(res, "hrm.perf.msg.submitted" if action in ("self", "manager", "calibrate", "signoff") and submit
+    _done(res, "hrm.perf.msg.submitted" if action in ("self", "manager", "confirm", "calibrate", "signoff") and submit
           else "hrm.perf.msg.saved")
+    if action == "confirm" and res[0]:          # on to the next one
+        return redirect(url_for("hrm_perf.confirm"))
     conn = get_db()
     try:
         rv = P.get_review(conn, rid)
@@ -406,7 +411,27 @@ def team():
     rows = P.team_reviews(user, st)
     return render_template("hrm/perf/team.html", rows=rows, status=st, statuses=P.STATUSES,
                            pips=[p for p in P.pips_list(user, {}) if p["status"] in ("draft", "active")],
-                           team_ok=team_ok, proxy=P.may_sign_for(user, "signed_by_proxy", rows), active="hrm_team_appraisals")
+                           team_ok=team_ok, to_confirm=len(P.confirm_tasks(user)), proxy=P.may_sign_for(user, "signed_by_proxy", rows), active="hrm_team_appraisals")
+
+
+@bp.route("/team/confirm", methods=["GET", "POST"])
+@login_required
+def confirm():
+    """The marks this user's supervisors gave, to confirm for one supervisor's workers or for all of them together."""
+    user, f, left, rung = _u(), request.form, 0, ""
+    did = (f if request.method == "POST" else request.args).get("did", 0, type=int)      # the address still carries the last list's
+    if request.method == "POST":
+        n, left, rung = P.confirm_many(user, f)
+        did, left = did + n, n and left
+        if not left:                    # else the page below sends the same form again by itself
+            _done((bool(did), "hrm.perf.err.bulk_none"))
+            return redirect(url_for("hrm_perf.confirm", did=did or None))
+    conn = get_db()
+    try:
+        team_ok = P.has_team(conn, user) or P.can(user, PV)         # a substitute may have no team page to go back to
+    finally:
+        conn.close()
+    return render_template("hrm/perf/confirm.html", groups=P.to_confirm(user), did=did, left=left, rung=rung, team_ok=team_ok, active="hrm_team_appraisals")
 
 
 @bp.route("/perf/goals")

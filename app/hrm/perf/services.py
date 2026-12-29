@@ -32,12 +32,12 @@ from app.services.reports import _cell
 PV, PM, PA = "hrm_perf_view", "hrm_perf_manage", "hrm_perf_approve"
 PX = "hrm_perf_appeal"          # factory manager: the appeals the HR manager may not decide themself
 PROCESS = "p7a_appraisal"
-STEPS = ("self_review", "manager_review", "calibration", "hr_signoff")
-STEP_STATUS = {"self_review": "self_review", "manager_review": "manager_review",
+STEPS = ("self_review", "manager_review", "manager_confirm", "calibration", "hr_signoff")
+STEP_STATUS = {"self_review": "self_review", "manager_review": "manager_review", "manager_confirm": "manager_confirm",
                "calibration": "calibration", "hr_signoff": "pending_signoff"}
-STATUSES = ("self_review", "manager_review", "calibration", "pending_signoff", "shared", "appealed",
+STATUSES = ("self_review", "manager_review", "manager_confirm", "calibration", "pending_signoff", "shared", "appealed",
             "completed", "cancelled")
-IN_ENGINE = ("self_review", "manager_review", "calibration", "pending_signoff")
+IN_ENGINE = ("self_review", "manager_review", "manager_confirm", "calibration", "pending_signoff")
 CYCLE_STATUSES = ("draft", "open", "closed", "cancelled")
 GOAL_LEVELS = ("company", "department", "team", "individual")
 ACK_KINDS = ("acknowledged", "refused_to_sign")
@@ -663,7 +663,7 @@ def cycle_close(cid, user, cancel=False):
             if cy["status"] != "open":
                 return False, "hrm.perf.err.not_open"
             busy = conn.execute("SELECT COUNT(*) AS n FROM hrm_appr_reviews WHERE cycle_id=? AND status IN "
-                                "('self_review','manager_review','calibration','pending_signoff','appealed')",
+                                "('self_review','manager_review','manager_confirm','calibration','pending_signoff','appealed')",
                                 (cid,)).fetchone()["n"]
             if busy:
                 return False, "hrm.perf.err.reviews_open"
@@ -739,7 +739,7 @@ def get_review(conn, rid, lang="en"):
         s["name"] = s.get(f"name_{lang}") or s["name_en"]
         s["about_en"], s["description"] = s["description"], s.get(f"description_{lang}") or s["description"]
     rv["paper"] = any(s["part"] for s in rv["scores"])
-    rv["returned"] = _returned(conn, rv)
+    rv["returned"], rv["returned_by"] = _returned(conn, rv)
     rv["goal_weight_total"] = sum((_dec(g["weight"]) or Decimal("0")) for g in rv["goals"])
     rv["self_calc"] = compute(rv["goals"], rv["scores"], rv["goals_weight"], "self")
     rv["final_label"] = rating_label(rv, rv["final_rating"], lang)
@@ -784,10 +784,10 @@ def my_tasks_on(user, inst_id):
 
 
 def _returned(conn, rv):
-    """Why HR sent the appraisal back to the manager, while it is with them; None = it was never sent."""
-    r = conn.execute("SELECT reason FROM hrm_wf_log WHERE instance_id=? AND from_step='calibration' AND action LIKE 'reject%' "
+    """(why the appraisal was sent back to the manager, the step it came back from), while it is with them; (None, None) = never."""
+    r = conn.execute("SELECT reason, from_step FROM hrm_wf_log WHERE instance_id=? AND from_step IN ('manager_confirm','calibration') AND action LIKE 'reject%' "
                      "ORDER BY id DESC LIMIT 1", (rv["wf_instance_id"],)).fetchone() if rv["status"] == "manager_review" else None
-    return r and r["reason"]
+    return (r["reason"], r["from_step"]) if r else (None, None)
 
 
 def _task(user, rv, step):
@@ -800,18 +800,20 @@ def _follow_file(conn, user, only, *args):
     manager before keeps neither the step nor the right to read it. `only` = which steps to look at (SQL), `user` = who is
     looking and needs no bell. Called before a page or an action asks whose turn it is, so inbox, substitutes and rights
     keep working from the one stored holder. While the employee still rates themself, only the right to read it moves.
+    The step after it, where the manager above confirms, follows that manager's place on the file in the same way.
     Commits each move."""
     from app.hrm.processes import PROCESSES
     rung = {user["id"]} if user else set()          # one bell for each new manager, not one for each worker
     for t in conn.execute(
             "SELECT t.*, r.id AS review_id, r.manager_employee_id AS was, m.id AS boss, u.id AS boss_uid, "
             "u.username AS boss_name FROM hrm_wf_tasks t JOIN hrm_appr_reviews r ON r.wf_instance_id=t.instance_id AND "
-            "r.status IN ('self_review','manager_review') JOIN prob_employees e ON e.id=r.employee_id "
+            "r.status IN ('self_review','manager_review','manager_confirm') JOIN prob_employees e ON e.id=r.employee_id "
             "LEFT JOIN prob_employees m ON m.id=e.manager_employee_id AND m.id!=e.id "
-            "LEFT JOIN users u ON u.id=m.user_id AND u.is_active=1 AND u.hrm_link_verified=1 "
-            "WHERE t.step_key=r.status AND t.status='open' AND (COALESCE(r.manager_employee_id,0)!=COALESCE(m.id,0) OR "
-            f"(r.status='manager_review' AND t.named_by IS NULL AND u.id IS NOT NULL AND COALESCE(t.assignee_user_id,0)!=u.id)) AND {only}", args).fetchall():
-        inst, uid, holder = wf._load(conn, t["instance_id"]), t["boss_uid"], t["assignee_user_id"]
+            "LEFT JOIN prob_employees h ON h.id=CASE WHEN r.status='manager_confirm' THEN m.manager_employee_id ELSE m.id END "
+            "LEFT JOIN users u ON u.id=h.user_id AND u.is_active=1 AND u.hrm_link_verified=1 "
+            "WHERE t.step_key=r.status AND t.status='open' AND ((r.status!='manager_confirm' AND COALESCE(r.manager_employee_id,0)!=COALESCE(m.id,0)) OR "
+            f"(r.status!='self_review' AND t.named_by IS NULL AND u.id IS NOT NULL AND COALESCE(t.assignee_user_id,0)!=u.id)) AND {only}", args).fetchall():
+        inst, uid, holder, up = wf._load(conn, t["instance_id"]), t["boss_uid"], t["assignee_user_id"], t["step_key"] == "manager_confirm"
         if t["step_key"] == "self_review" or t["named_by"] or holder == uid:
             pass
         elif uid and uid not in wf._bar(conn, inst, t["kind"], t["step_key"], uid, t["assignee_scope"]):
@@ -819,15 +821,16 @@ def _follow_file(conn, user, only, *args):
                                  "AND named_by IS NULL", (uid, t["id"])).rowcount or 0):
                 continue
             wf._log(conn, inst["id"], "reassign", "system", t["step_key"], t["step_key"],
-                    f"{t['boss_name']}: direct manager on the employee file", t["id"])
+                    f"{t['boss_name']}: {'the manager above' if up else 'direct manager'} on the employee file", t["id"])
             if uid not in rung:
                 wf._ring(conn, inst, PROCESSES[PROCESS]["title"], t["id"], {uid}, f":m{utcnow()}")
                 rung.add(uid)
-        elif t["was"] == t["boss"]:
+        elif up or t["was"] == t["boss"]:
             continue
         elif holder:                                # another manager on the file, who cannot take it: HR does, as at the launch
             wf._move(conn, inst, t, "the manager on the employee file has no account for it", "system", None, "hr_od")
-        conn.execute("UPDATE hrm_appr_reviews SET manager_employee_id=? WHERE id=?", (t["boss"], t["review_id"]))
+        if not up:                                  # the marks being confirmed stay those of who gave them
+            conn.execute("UPDATE hrm_appr_reviews SET manager_employee_id=? WHERE id=?", (t["boss"], t["review_id"]))
         conn.commit()
         (wf._req_memo("_hrm_pending") or {}).clear()        # whose turn it is was maybe asked earlier on this page
 
@@ -838,8 +841,14 @@ def follow_file(user=None):
     try:
         me = user and (my_emp(conn, user) or 0)
         if user:
-            _follow_file(conn, user, "(t.assignee_user_id=? OR e.manager_employee_id=? OR r.manager_employee_id=?)", user["id"], me, me)
+            _follow_file(conn, user, "(t.assignee_user_id=? OR e.manager_employee_id=? OR r.manager_employee_id=? OR m.manager_employee_id=?)",
+                         user["id"], me, me, me)
         else:
+            # sent through a server still on the version before this step, while the new one starts: the step is open, the review does not say so
+            conn.execute("UPDATE hrm_appr_reviews SET status='manager_confirm', manager_submitted_at=COALESCE(manager_submitted_at, updated_at) "
+                         "WHERE status='manager_review' AND wf_instance_id IN (SELECT id FROM hrm_wf_instances WHERE process_key=? AND "
+                         "status='open' AND current_step='manager_confirm')", (PROCESS,))
+            conn.commit()
             _follow_file(conn, None, "1=1")
     finally:
         conn.close()
@@ -1029,8 +1038,11 @@ def sheet(rv, user):
         boxes = _boxes(conn, rv)
         sent, how = rv["status"] not in ("self_review", "manager_review", "cancelled"), rv["ack_kind"]
         (boss, pen), (by, its) = ink(sent and rv["manager_user_id"]), ink(rv["ack_recorded_by"])
+        up = conn.execute("SELECT acted_by, acted_at FROM hrm_wf_tasks WHERE instance_id=? AND step_key='manager_confirm' AND decision='approve' AND id>"
+                          "(SELECT MAX(id) FROM hrm_wf_tasks WHERE instance_id=? AND step_key='manager_review')",       # of these marks, not of ones sent back since
+                          (rv["wf_instance_id"],) * 2).fetchone() if sent and rv.get("wf_instance_id") else None
         signs = [("supervisor", boss, rv["facts_json"] and pen, sent and rv["manager_submitted_at"]),       # no boxes: sent from a page without the Sign button
-                 ("manager", None, None, None), ("hr", *ink(rv["signed_by"]), rv["signed_at"]),
+                 ("manager", *ink(up and up["acted_by"]), up and up["acted_at"]), ("hr", *ink(rv["signed_by"]), rv["signed_at"]),
                  ("employee", how if how == "refused_to_sign" else how and e["employee_name"], how in ("acknowledged", "signed_by_proxy") and its, rv["ack_at"])]
         me = ink(user["id"])          # who is about to sign
     finally:
@@ -1196,11 +1208,11 @@ def _save_ratings(conn, rv, form, who):
             conn.execute("UPDATE hrm_appr_scores SET note=? WHERE id=?", (_txt(form.get(f"cn_{s['criterion_id']}"), 500), s["id"]))
 
 
-def _act(user, rv, step, decision, reason=None):
+def _act(user, rv, step, decision, reason=None, rung=None):
     t = _task(user, rv, step)
     if not t:
         return False, "hrm.perf.err.not_your_step"
-    res = wf.act(t["id"], user, decision, reason)
+    res = wf.act(t["id"], user, decision, reason, rung=rung)
     if not res["ok"]:
         e = res["error"]
         return False, e if e.startswith("hrm.") else "hrm.perf.err.wf_" + e
@@ -1261,7 +1273,71 @@ def manager_submit(rid, form, user, submit=True):
         conn.commit()
     finally:
         conn.close()
-    return _act(user, rv, "manager_review", "approve") if submit else (True, rid)
+    return _act(user, rv, "manager_review", "approve", rung=_told(rv)) if submit else (True, rid)
+
+
+def _told(rv):
+    """Who is not rung about this one: the manager above, while a bell about another one still waiting is unread (one for the list, not one for
+    each worker of each supervisor)."""
+    conn = get_db()
+    try:
+        up = _user(conn, wf._manager_above(conn, rv["employee_id"]))
+        ids = up and [int(r["ext_key"].split(":")[2]) for r in conn.execute(        # hrm:task:<task>...
+            "SELECT ext_key FROM notifications WHERE target_user=? AND is_read=0 AND ext_key LIKE ?", (up["username"], "hrm:task:%")).fetchall()]
+        return {up["id"]} if ids and conn.execute("SELECT 1 AS x FROM hrm_wf_tasks WHERE step_key='manager_confirm' AND status='open' AND id IN "
+                                                  f"({','.join('?' * len(ids))}) LIMIT 1", ids).fetchone() else set()
+    finally:
+        conn.close()
+
+
+# ---- the manager above: confirms what their supervisors gave --------------------------------------
+def confirm_tasks(user):
+    """{instance: task} of the marks waiting for this user's confirmation."""
+    return {t["instance_id"]: t["id"] for t in wf.pending_for(user) if t["process_key"] == PROCESS and t["step_key"] == "manager_confirm"}
+
+
+def to_confirm(user):
+    """Those reviews, one group for each supervisor who rated: [{id, name, rows}]."""
+    follow_file(user)
+    mine, out = confirm_tasks(user), {}
+    conn = get_db()
+    try:
+        for r in conn.execute(_RV_SQL + f"WHERE r.wf_instance_id IN ({','.join('?' * len(mine))}) ORDER BY m.employee_name, m.id, e.employee_name",
+                              list(mine)).fetchall() if mine else ():
+            r = dict(r)
+            out.setdefault(r["manager_employee_id"], {"id": str(r["manager_employee_id"]), "name": r["manager_name"], "rows": []})["rows"].append(
+                dict(r, task=mine[r["wf_instance_id"]], pct=percent(r)))
+        return list(out.values())
+    finally:
+        conn.close()
+
+
+def confirm(rid, user, decision, reason=None, task=None):
+    """One worker's marks: confirmed, or sent back to the supervisor with the reason. task = the step the page showed: marks sent
+    again since are another one, which its reader has not seen."""
+    conn = get_db()
+    try:
+        rv, level = _load_for(conn, rid, user)
+    finally:
+        conn.close()
+    if not level:
+        return False, "hrm.perf.err.not_found"
+    t = _task(user, rv, "manager_confirm")
+    return (False, "hrm.perf.up.changed") if t and str(t["id"]) != task else _act(user, rv, "manager_confirm", decision, reason)
+
+
+def confirm_many(user, form):
+    """Confirm those the page showed (form: tasks), of one supervisor (form: of) or all of them, each through the engine as if
+    alone. -> (done, still to do, who was rung: the form's next `rung`)."""
+    shown, of = set((form.get("tasks") or "").split()), form.get("of")
+    rung = {int(x) for x in (form.get("rung") or "").split() if x.isdigit()}
+    todo = [r["task"] for g in to_confirm(user) if not of or g["id"] == of for r in g["rows"] if str(r["task"]) in shown]
+    end, done = time.monotonic() + BULK_SECONDS, 0
+    for i, tid in enumerate(todo):
+        if i and time.monotonic() > end:
+            return done, len(todo) - i, " ".join(map(str, rung))
+        done += wf.act(tid, user, "approve", rung=rung)["ok"]
+    return done, 0, ""
 
 
 def _set_final(conn, user, rid, score, rating, note, only="", *args):
@@ -1458,7 +1534,7 @@ def exit_reviews(conn, emp_id, lwd, user, reason):
     to decide. -> what was closed."""
     out, now = [], utcnow()
     for r in conn.execute("SELECT id, status, wf_instance_id FROM hrm_appr_reviews WHERE employee_id=? AND status IN "
-                          "('self_review','manager_review','calibration','pending_signoff','shared') ORDER BY id",
+                          "('self_review','manager_review','manager_confirm','calibration','pending_signoff','shared') ORDER BY id",
                           (emp_id,)).fetchall():
         if r["status"] == "shared":
             conn.execute("UPDATE hrm_appr_reviews SET status='completed', completed_at=?, updated_at=? WHERE id=?",

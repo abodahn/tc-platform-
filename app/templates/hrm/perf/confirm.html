@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{#- The marks this manager's supervisors gave, one group for each supervisor: confirmed together, or one by one on the review.
+    nav_t: a long list sends itself on before the browser has loaded the language. -#}
+{% block title %}Confirm your supervisors' ratings{% endblock %}
+{% set back_parent = url_for('hrm_perf.team' if team_ok else 'hrm.approvals') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+{% set n = groups|map(attribute='rows')|map('length')|sum %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.team.eyebrow">My team</div>
+  <h1 data-i18n="hrm.perf.up.title">{{ nav_t('hrm.perf.up.title') }}</h1>
+  <div class="sub" data-i18n="hrm.perf.up.sub">{{ nav_t('hrm.perf.up.sub') }}</div>
+</div></div>
+{% if left %}<p class="hre-note" role="status"><span data-i18n="hrm.perf.bulk.running">{{ nav_t('hrm.perf.bulk.running') }}</span> <b><bdi>{{ '{:,}'.format(left) }}</bdi></b></p>
+{% elif did %}<p class="hre-note" role="status"><span data-i18n="hrm.perf.bulk.did">Done together:</span> <b><bdi>{{ '{:,}'.format(did) }}</bdi></b></p>{% endif %}
+{% if groups %}
+<form method="post" id="up" data-once>{{ m.csrf() }}
+  <input type="hidden" name="tasks" value="{% if left %}{{ request.form.tasks }}{% else %}{% for g in groups %}{{ g.rows|map(attribute='task')|join(' ') }} {% endfor %}{% endif %}">
+  <input type="hidden" name="did" value="{{ did if left else 0 }}"><input type="hidden" name="rung" value="{{ rung }}">
+  {% if left %}<input type="hidden" name="of" value="{{ request.form.of or '' }}">{% endif %}
+  <p class="muted" style="font-size:13.5px" data-i18n="hrm.perf.up.hint">{{ nav_t('hrm.perf.up.hint') }}</p>
+  {% if groups|length > 1 %}<button class="btn btn-primary"><span data-i18n="hrm.perf.up.all">{{ nav_t('hrm.perf.up.all') }}</span> <bdi>({{ '{:,}'.format(n) }})</bdi></button>{% endif %}
+</form>
+{% for g in groups %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3><bdi>{{ g.name or '—' }}</bdi></h3>
+    <button class="btn btn-primary btn-sm" form="up" name="of" value="{{ g.id }}"><span data-i18n="hrm.perf.up.group">{{ nav_t('hrm.perf.up.group') }}</span> <bdi>({{ '{:,}'.format(g.rows|length) }})</bdi></button></div>
+  <div class="panel-pad"{% if g.rows|length > 12 %} style="max-height:420px;overflow:auto" tabindex="0" role="region" aria-label="{{ g.name }}"{% endif %}>
+    {% for r in g.rows %}<a class="hre-row" style="display:flex;justify-content:space-between;text-decoration:none;color:inherit;min-height:48px" href="{{ url_for('hrm_perf.review', rid=r.id) }}">
+      <span class="t"><bdi>{{ r.employee_name }}</bdi> <bdi class="muted">{{ r.employee_code }}</bdi></span><b><bdi>{{ '{:f}'.format(r.pct.normalize()) ~ '%' if r.pct is not none else '—' }}</bdi></b></a>{% endfor %}
+  </div>
+</div>
+{% endfor %}
+{% if left %}<script>var g = document.getElementById("up"); g.dataset.sent = 1; g.submit()</script>{% endif %}
+{% else %}<div class="panel">{{ m.empty('hrm.perf.up.none', 'Nothing is waiting for your confirmation.') }}</div>{% endif %}
+</div>
+{% endblock %}

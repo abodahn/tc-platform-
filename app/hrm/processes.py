@@ -14,6 +14,7 @@ Step fields (see workflow.py):
   on_reject (None | 'end' | 'notify_end' | 'goto:<step>'), parallel_group,
   sla_hours, requires_signature, condition (workflow.CONDITIONS), end_status,
   sets (context flags this step's actor may set, e.g. ["match"]; nothing else is taken),
+  optional (True = skipped when the person it names does not exist or may not take it),
   notify (who a notify_end reject rings: "requester" and/or "subject"; default requester).
 A 'task' is work by the assignee (it may still report a negative outcome when it
 has on_reject); a 'decision' is an approval gate: the requester can never act on it.
@@ -207,10 +208,14 @@ PROCESSES.update({
 # p7a_appraisal — subject = the employee, one instance per review. The steps' evidence gates
 # (ratings entered, calibration note, SoD) are PRE_HOOKS in app/hrm/perf/services.py; the
 # employee's acknowledgement / appeal after sign-off is a record action, not an engine step.
-PROCESSES["p7a_appraisal"] = {"version": 1, "title": "Performance appraisal", "start": "self_review", "steps": [
+# v2: the supervisor's own manager confirms a worker's marks before HR (perf/schema.py gives it to the
+# appraisals already open).
+PROCESSES["p7a_appraisal"] = {"version": 2, "title": "Performance appraisal", "start": "self_review", "steps": [
     S("self_review", "subject_employee", "manager_review", condition="perf_self_review",
       fallback_role="hr_od", sla_hours=336),
-    S("manager_review", HM, "calibration", fallback_role="hr_od", sla_hours=336),
+    S("manager_review", HM, "manager_confirm", fallback_role="hr_od", sla_hours=336),
+    S("manager_confirm", "manager_above:subject", "calibration", "decision", "goto:manager_review", sla_hours=168,
+      optional=True),
     S("calibration", "role:hr_od|hr_manager", "hr_signoff", "decision", "goto:manager_review", sla_hours=168),
     S("hr_signoff", "role:hr_manager", "end", "decision", "goto:calibration", requires_signature=True,
       end_status="signed_off"),
@@ -285,7 +290,7 @@ def validate(definition):
 
     for s in steps.values():
         a = s["assignee"]
-        if not (a in ("requester", "subject_employee", "manager_of:requester", "manager_of:subject")
+        if not (a in ("requester", "subject_employee", "manager_of:requester", "manager_of:subject", "manager_above:subject")
                 or (a.startswith("role:") and all(a[5:].split("|")))):
             errs.append(f"{s['key']}: bad assignee {a}")
         if s["kind"] not in ("task", "decision"):

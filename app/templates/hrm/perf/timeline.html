@@ -4,7 +4,7 @@
 {% set back_parent = url_for('hrm_perf.lifecycle') if can('hrm_perf_view') else url_for('hrm_perf.team') %}
 {% block head %}{{ m.style() }}{% endblock %}
 {% block content %}
-{% set known = ('active', 'superseded', 'expired', 'ended', 'in_review', 'rejected', 'approved', 'applied', 'in_progress', 'completed', 'cancelled', 'confirmed', 'dismissed', 'draft', 'closed', 'passed', 'extended', 'failed', 'open', 'self_review', 'manager_review', 'calibration', 'pending_signoff', 'shared', 'appealed') %}
+{% set known = ('active', 'superseded', 'expired', 'ended', 'in_review', 'rejected', 'approved', 'applied', 'in_progress', 'completed', 'cancelled', 'confirmed', 'dismissed', 'draft', 'closed', 'passed', 'extended', 'failed', 'open', 'self_review', 'manager_review', 'manager_confirm', 'calibration', 'pending_signoff', 'shared', 'appealed') %}
 <div class="hre">
 <div class="page-head"><div>
   <div class="eyebrow" data-i18n="hrm.perf.lc.eyebrow">Employee lifecycle</div>

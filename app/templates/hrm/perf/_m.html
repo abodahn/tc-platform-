@@ -66,6 +66,9 @@
 </form></div>
 {% endmacro %}
 
+{#- who sent a review back to the rater, before their reason -#}
+{% macro back_from(rv) %}{% if rv.returned_by == 'manager_confirm' %}<b data-i18n="hrm.perf.rate.returned_up">The upper manager sent it back:</b>{% else %}<b data-i18n="hrm.perf.rate.returned">HR sent it back to you:</b>{% endif %}{% endmacro %}
+
 {% macro empty(key, text) -%}
 <div class="muted" style="text-align:center;padding:18px" data-i18n="{{ key }}">{{ text }}</div>
 {%- endmacro %}

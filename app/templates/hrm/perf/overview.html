@@ -24,7 +24,7 @@
   <div class="panel">
     <div class="panel-head"><h3 data-i18n="hrm.perf.ov.by_status">Reviews by status</h3></div>
     <div class="panel-pad">
-      {% for s in ('self_review', 'manager_review', 'calibration', 'pending_signoff', 'shared', 'appealed', 'completed') %}
+      {% for s in ('self_review', 'manager_review', 'manager_confirm', 'calibration', 'pending_signoff', 'shared', 'appealed', 'completed') %}
       <a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px"
          href="{{ url_for('hrm_perf.appraisals', status=s) }}">
         <span class="t" data-i18n="hrm.perf.st.{{ s }}">{{ s|replace('_', ' ') }}</span><span class="tag">{{ d.by.get(s, 0) }}</span></a>

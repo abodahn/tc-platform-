@@ -31,6 +31,7 @@
   <div class="panel-head"><h3 data-i18n="hrm.ap.waiting">Waiting for me</h3>
     <span class="badge-count">{{ tasks|length }}</span></div>
   <div class="panel-pad">
+    {% if tasks|selectattr('step_key', 'equalto', 'manager_confirm')|list %}<p><a class="btn btn-primary btn-sm" href="{{ url_for('hrm_perf.confirm') }}" data-i18n="hrm.perf.up.title">Confirm your supervisors' ratings</a></p>{% endif %}
     {% for t in tasks %}
     <div class="hrm-task">
       <div class="flex gap center wrap" style="justify-content:space-between">

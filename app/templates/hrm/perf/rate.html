@@ -22,11 +22,11 @@
 </div></div>
 
 {% if state == 'rate' %}
-{% if rv.returned %}<p class="hre-note"><b data-i18n="hrm.perf.rate.returned">HR sent it back to you:</b> <span style="white-space:pre-wrap">{{ rv.returned|ut }}</span></p>{% endif %}
+{% if rv.returned %}<p class="hre-note">{{ m.back_from(rv) }} <span style="white-space:pre-wrap">{{ rv.returned|ut }}</span></p>{% endif %}
 <form method="post" id="rt" class="sh-wrap" data-once>{{ m.csrf() }}<input type="hidden" name="rid" value="{{ rv.id }}"><input type="hidden" name="seen" value="{{ rv.updated_at or '' }}">
   {% for c in rv.needs_course_list %}<input type="hidden" name="needs_course_ids" value="{{ c }}">{% endfor %}
   {{ p.sheet(rv, sh, True) }}
-  <p class="muted sh-no" style="font-size:13px;margin:12px 0 0" data-i18n="hrm.perf.rate.locked">Once sent, only HR can return it to you for a change.</p>
+  <p class="muted sh-no" style="font-size:13px;margin:12px 0 0" data-i18n="hrm.perf.rate.locked">Once sent, only your manager or HR can return it to you for a change.</p>
   {#- the draft button is first: Enter presses the first one, and a sent form cannot be taken back #}
   <div class="hre-acts rt-send sh-no"><b><span data-i18n="hrm.perf.rate.marked">Marked</span> <bdi id="rtN" aria-live="polite"></bdi></b>
     <button class="btn btn-ghost" name="op" value="save" formnovalidate data-i18n="hrm.perf.save_draft">Save draft</button>

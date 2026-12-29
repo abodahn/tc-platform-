@@ -308,7 +308,7 @@ _STEP_PFX = {"p21_employee_file": "hrm.core.step.", "p24_job_change": "hrm.chg.s
              "trv_travel": "hrm.trv.step."}
 
 
-_AS = {"requester": "Requester", "manager_of": "Direct manager", "manager_of_requester": "Requester's manager",
+_AS = {"requester": "Requester", "manager_of": "Direct manager", "manager_of_requester": "Requester's manager", "manager_above": "The direct manager's own manager",
        "subject_employee": "The employee"}
 
 
@@ -728,7 +728,7 @@ def move_task(user, task_id, to_username, reason):
         own = wf._resolve(conn, inst, ctx, t["assignee_scope"] or "role:")[0] == to["id"]       # the line manager themself
         home = own and t["kind"] != "decision"      # their own work step comes home, and follows the employee file again
         if to["id"] in wf._bar(conn, inst, t["kind"], t["step_key"], to["id"], t["assignee_scope"] if own else "role:") \
-                | (set() if home else wf._blocked(conn, inst, ctx)) or need and not user_has_permission(to, need):
+                | (set() if home else wf._blocked(conn, inst, ctx, t["step_key"])) or need and not user_has_permission(to, need):
             return "hrm.adm.err.move_barred"
         # a decision stays with its desk, the desk's mapped roles, its backups or a super admin: whoever moves it
         # must not pick the person who controls them. Work steps: also whoever holds one of the desk's rights.

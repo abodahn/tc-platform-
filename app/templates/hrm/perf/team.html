@@ -15,6 +15,8 @@
     <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.pips') }}" data-i18n="hrm.perf.tab.pips">Improvement plans</a></div>{% endif %}
 </div>
 {% if not team_ok %}<p class="hre-note" data-i18n="hrm.perf.team.no_team">Nobody reports to you on the employee file.</p>{% endif %}
+{% if to_confirm %}<p class="hre-note hre-acts"><span><span data-i18n="hrm.perf.up.waiting">Ratings from your supervisors waiting for your confirmation:</span> <b><bdi>{{ '{:,}'.format(to_confirm) }}</bdi></b></span>
+  <a class="btn btn-primary btn-sm" href="{{ url_for('hrm_perf.confirm') }}" data-i18n="hrm.perf.up.open">Open the list</a></p>{% endif %}
 {% if proxy %}{{ m.sign_for(proxy, False) }}{% endif %}
 <form method="get" class="hre-acts" style="margin-bottom:12px">
   <div class="field" style="margin:0;min-width:200px"><label for="f_s" class="sr-only" data-i18n="hrm.perf.f.status">Status</label>

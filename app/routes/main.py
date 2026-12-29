@@ -115,7 +115,8 @@ _SCOPE_OK_BLUEPRINTS = {None, "main", "auth", "sso", "accounts", "api", "garamen
 
 # What a line manager needs to rate their people. Each of these pages checks the reporting line itself.
 # my_review is their own result, which they must acknowledge.
-_TEAM_APPRAISAL = {"hrm_perf.rate", "hrm_perf.team", "hrm_perf.review", "hrm_perf.review_action", "hrm_perf.sheet", "hrm_perf.my_review"}
+_TEAM_APPRAISAL = {"hrm_perf.rate", "hrm_perf.team", "hrm_perf.review", "hrm_perf.review_action", "hrm_perf.sheet", "hrm_perf.my_review",
+                   "hrm_perf.confirm"}
 
 
 @bp.before_app_request
@@ -689,9 +690,11 @@ def dashboard():
     # them straight to their system (single scope) or the filtered launcher.
     scope = system_scope(current_user())
     if scope:
-        from app.hrm.perf.services import to_rate
+        from app.hrm.perf.services import confirm_tasks, to_rate
         if to_rate(current_user(), 0)[1]:        # a line manager whose people wait for their marks: that comes first
             return redirect(url_for("hrm_perf.team"))
+        if confirm_tasks(current_user()):        # then the marks their supervisors gave
+            return redirect(url_for("hrm_perf.confirm"))
         if len(scope) == 1:
             return redirect(url_for("main.module", key=next(iter(scope))))
         return redirect(url_for("main.launcher"))
