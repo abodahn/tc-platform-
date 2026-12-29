@@ -269,6 +269,61 @@ def run():
             svc.award_quote_line(p3, k2, kb, buyer) == (True, "")
             and not req(p3)["disc_type"] and chosen(p3) == set(), req(p3)["disc_type"])
 
+        # ------------------------------------------------------------- 8 ----
+        print("\n8. the documents print each line's payment terms from its quotation")
+        import io
+        from pypdf import PdfReader
+        from app.approvals import pdf as P, xlsx as X
+        from openpyxl import load_workbook
+
+        def text(raw):
+            t = " ".join(pg.extract_text() for pg in PdfReader(io.BytesIO(raw)).pages)
+            return " ".join(t.split())
+
+        def cells(raw):
+            return {str(v) for row in load_workbook(io.BytesIO(raw)).active.iter_rows(
+                values_only=True) for v in row if v}
+
+        p4, (t1, t2) = new_pr("Terms", ["BELT", "PULLEY"])
+        ta = add_q(p4, "AlphaCo", {t1: "10", t2: "20"}, payment_terms="45 days")
+        tb = add_q(p4, "BetaCo", {t1: "12", t2: "15"}, payment_terms="Advance 70%")
+        svc.choose_quote(p4, ta, buyer)
+        svc.apply_chosen_quote(p4, ta, buyer)
+        b = svc.get_pr(p4)
+        chk("chosen quote: every line has its terms, the request stores none",
+            [P.pay_terms(b, i) for i in b["items"]] == ["45 days"] * 2
+            and not b["pr"]["payment_condition"])
+        chk("PR PDF, PR Excel, PO PDF and PO Excel show them",
+            "45 days" in text(P.pr_pdf(b)) and "45 days" in cells(X.pr_xlsx(b))
+            and "45 days" in text(P.po_pdf(b)) and "45 days" in cells(X.po_xlsx(b)))
+        chk("the old uniform layout too", "45 days" in text(P._pr_pdf_uniform(b)))
+        chk("a reader without money does not see a supplier's terms",
+            "45 days" not in text(P.pr_pdf(b, money=False))
+            and "45 days" not in cells(X.pr_xlsx(b, money=False)))
+        svc.award_quote_line(p4, t2, tb, buyer)
+        b = svc.get_pr(p4)
+        chk("mixed award: each line its own supplier's terms",
+            [P.pay_terms(b, i) for i in b["items"]] == ["45 days", "Advance 70%"])
+        b["pos"] = [dict(id=n, vendor=v, po_no="PO-%d" % n, subtotal=1)
+                    for n, v in ((1, "AlphaCo"), (2, "BetaCo"))]
+        one_po = text(P.po_pdf(b, b["pos"][1]))
+        chk("a split order never shows the other supplier's terms",
+            "Advance 70%" in one_po and "45 days" not in one_po)
+        svc.price_pr(p4, {t2: 18}, {}, buyer, vendors={t2: "GammaCo"})
+        b = svc.get_pr(p4)
+        chk("a supplier with no quotation stays blank", P.pay_terms(b, b["items"][1]) == "")
+        add_q(p4, "GammaCo", {t2: "18"}, payment_terms="Cash")
+        b = svc.get_pr(p4)
+        chk("priced by hand from its only quotation: that one's terms",
+            P.pay_terms(b, b["items"][1]) == "Cash")
+        add_q(p4, "GammaCo", {t2: "18"}, payment_terms="60 days")
+        b = svc.get_pr(p4)
+        chk("two different offers from one supplier: blank, not a guess",
+            P.pay_terms(b, b["items"][1]) == "")
+        b["pr"]["payment_condition"] = "Net 30"
+        chk("what Purchasing typed on the request wins",
+            [P.pay_terms(b, i) for i in b["items"]] == ["Net 30"] * 2)
+
     print("\nALL PASS" if OK[0] else "\nSOME FAILED")
     return OK[0]
 

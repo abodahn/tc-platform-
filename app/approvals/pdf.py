@@ -673,6 +673,26 @@ def _chosen_lead_time(bundle):
     return ""
 
 
+def pay_terms(bundle, it, money=True):
+    """Payment terms of ONE line: the request's own when Purchasing typed them,
+    else those on the quotation the line was bought from. Read at print time and
+    never stored: writing them to the request counts as a changed commercial
+    term and withdraws signatures. A supplier's terms are commercial, so a
+    reader without `money` gets the request's own field only."""
+    own = bundle["pr"].get("payment_condition")
+    key = C.vendor_key(it.get("vendor") or bundle["pr"].get("vendor") or "")
+    if own or not money or not key:
+        return own or ""
+    qs = [q for q in bundle.get("quotes") or [] if (q.get("payment_terms") or "").strip()]
+    mine = [q for q in qs if C.vendor_key(q.get("vendor") or "") == key]
+    for pick in ([q for q in qs if q["id"] == it.get("quote_id")],
+                 [q for q in mine if q.get("is_chosen")], mine):
+        got = {q["payment_terms"].strip() for q in pick}
+        if got:      # two different offers from one supplier: unknown, never a guess
+            return got.pop() if len(got) == 1 else ""
+    return ""
+
+
 def pr_pdf(bundle, money=True):
     """The PR print. Layout lives in pr_print (adaptive type, one page)."""
     from app.approvals import pr_print
@@ -809,7 +829,7 @@ def _pr_body(c, w, h, cm, bundle, money=True):
              cur, (_fmt(it.get("last_order_price")) if money else ""),
              pr.get("po_no") or "",
              "" if it.get("last_stock") is None else _fmt(it.get("last_stock"), 0),
-             pr.get("payment_condition") or "",
+             pay_terms(bundle, it, money),
              pr.get("delivery_condition") or "",
              it.get("eta") or pr.get("req_del_date") or "",
              # The LINE's own lead time when Purchasing recorded one. The chosen
@@ -1318,7 +1338,8 @@ def po_view(bundle, po=None):
         pr = dict(pr, vendor=po.get("vendor") or pr.get("vendor"),
                   po_no=po.get("po_no") or pr.get("po_no"), po_rev=rev,
                   po_delivery_date=po.get("delivery_date"))
-    return pr, items
+    terms = dict.fromkeys(t for t in (pay_terms(bundle, it) for it in items) if t)
+    return dict(pr, payment_condition="; ".join(terms)), items
 
 
 # --------------------------------------------------------------------------

@@ -29,7 +29,7 @@ HDR_BAND = (0.11, 0.12, 0.16)
 ZEBRA = (0.955, 0.955, 0.965)
 RULE = (0.78, 0.78, 0.81)
 # lines per cell; ITEM is a code: never wrapped, its column is as wide as the longest
-WRAP_MAX = {"Description": 2, "VENDOR": 3, "PAY. COND.": 2, "DEL. COND.": 2}
+WRAP_MAX = {"Description": 2, "VENDOR": 3, "PAY. COND.": 3, "DEL. COND.": 2}
 BOLD_COLS = {"ITEM"}
 
 
@@ -63,7 +63,7 @@ def _form_rows(bundle, money):
              cur, (P._fmt(it.get("last_order_price")) if money else ""),
              pr.get("po_no") or "",
              "" if it.get("last_stock") is None else P._fmt(it.get("last_stock"), 0),
-             pr.get("payment_condition") or "",
+             P.pay_terms(bundle, it, money),
              pr.get("delivery_condition") or "",
              it.get("eta") or pr.get("req_del_date") or "",
              ("%g days" % float(it["lead_time_days"])
