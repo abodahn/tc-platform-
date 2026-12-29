@@ -208,15 +208,16 @@ PROCESSES.update({
 # p7a_appraisal — subject = the employee, one instance per review. The steps' evidence gates
 # (ratings entered, calibration note, SoD) are PRE_HOOKS in app/hrm/perf/services.py; the
 # employee's acknowledgement / appeal after sign-off is a record action, not an engine step.
-# v2: the supervisor's own manager confirms a worker's marks before HR (perf/schema.py gives it to the
-# appraisals already open).
-PROCESSES["p7a_appraisal"] = {"version": 2, "title": "Performance appraisal", "start": "self_review", "steps": [
+# v2: the supervisor's own manager confirms a worker's marks before HR. v3: the factory manager approves what HR
+# reviewed, before the HR manager signs. The appraisals already open get both (perf/schema.py upgrade_open).
+PROCESSES["p7a_appraisal"] = {"version": 3, "title": "Performance appraisal", "start": "self_review", "steps": [
     S("self_review", "subject_employee", "manager_review", condition="perf_self_review",
       fallback_role="hr_od", sla_hours=336),
     S("manager_review", HM, "manager_confirm", fallback_role="hr_od", sla_hours=336),
     S("manager_confirm", "manager_above:subject", "calibration", "decision", "goto:manager_review", sla_hours=168,
       optional=True),
-    S("calibration", "role:hr_od|hr_manager", "hr_signoff", "decision", "goto:manager_review", sla_hours=168),
+    S("calibration", "role:hr_od|hr_manager", "fm_approval", "decision", "goto:manager_review", sla_hours=168),
+    S("fm_approval", "role:factory_manager", "hr_signoff", "decision", "goto:calibration", sla_hours=168, optional=True),
     S("hr_signoff", "role:hr_manager", "end", "decision", "goto:calibration", requires_signature=True,
       end_status="signed_off"),
 ]}

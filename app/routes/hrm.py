@@ -281,9 +281,13 @@ def hub():
 def approvals():
     from app.db import utcnow
     from app.hrm.core.inbox import describe      # lane J: who the request is about, what it is, can it be rejected
+    from app.hrm.perf.services import CONFIRMS, PROCESS
     user = current_user()
-    tasks = describe(user, _decorate(user, wf.pending_for(user)), _lang(user))
-    return render_template("hrm/approvals.html", tasks=tasks, now=utcnow(), active="hrm_inbox")
+    tasks = _decorate(user, wf.pending_for(user))
+    on_list = lambda t: t["process_key"] == PROCESS and t["step_key"] in CONFIRMS         # noqa: E731
+    lists = {s: sum(on_list(t) and t["step_key"] == s for t in tasks) for s in CONFIRMS}      # thousands: decided on their own page
+    return render_template("hrm/approvals.html", tasks=describe(user, [t for t in tasks if not on_list(t)], _lang(user)), lists=lists,
+                           n_tasks=len(tasks), now=utcnow(), active="hrm_inbox")
 
 
 @bp.route("/d/<key>")

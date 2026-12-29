@@ -29,9 +29,10 @@
 
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.ap.waiting">Waiting for me</h3>
-    <span class="badge-count">{{ tasks|length }}</span></div>
+    <span class="badge-count">{{ n_tasks }}</span></div>
   <div class="panel-pad">
-    {% if tasks|selectattr('step_key', 'equalto', 'manager_confirm')|list %}<p><a class="btn btn-primary btn-sm" href="{{ url_for('hrm_perf.confirm') }}" data-i18n="hrm.perf.up.title">Confirm your supervisors' ratings</a></p>{% endif %}
+    {% for s, x, w in (('manager_confirm', 'up', "Confirm your supervisors' ratings"), ('fm_approval', 'fm', "Approve the appraisals HR reviewed")) if lists[s] %}
+    <p><a class="btn btn-primary btn-sm" href="{{ url_for('hrm_perf.confirm', step=s) }}"><span data-i18n="hrm.perf.{{ x }}.title">{{ w }}</span> <bdi>({{ '{:,}'.format(lists[s]) }})</bdi></a></p>{% endfor %}
     {% for t in tasks %}
     <div class="hrm-task">
       <div class="flex gap center wrap" style="justify-content:space-between">
@@ -85,9 +86,8 @@
       {% endif %}
       {% endif %}
     </div>
-    {% else %}
-    <div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.ap.empty">Nothing is waiting for you.</div>
     {% endfor %}
+    {% if not n_tasks %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.ap.empty">Nothing is waiting for you.</div>{% endif %}
   </div>
 </div>
 {% endblock %}

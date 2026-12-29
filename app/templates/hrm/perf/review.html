@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% import "hrm/perf/_m.html" as m with context %}
 {% block title %}{{ rv.employee_name }} · {{ rv.cycle_name }}{% endblock %}
-{% set back_parent = url_for('hrm_perf.my_reviews') if level == 'self' else url_for('hrm_perf.confirm') if mine.get('manager_confirm') else (url_for('hrm_perf.team') if level == 'manager' else (url_for('main.my_work') if level == 'appeal' else url_for('hrm_perf.appraisals' if can('hrm_perf_view') else 'hrm.approvals'))) %}
+{% set up = 'manager_confirm' if mine.get('manager_confirm') else 'fm_approval' if mine.get('fm_approval') %}
+{% set back_parent = url_for('hrm_perf.my_reviews') if level == 'self' else url_for('hrm_perf.confirm', step=up) if up else (url_for('hrm_perf.team') if level == 'manager' else (url_for('main.my_work') if level == 'appeal' else url_for('hrm_perf.appraisals' if can('hrm_perf_view') else 'hrm.approvals'))) %}
 {% block head %}{{ m.style() }}{% endblock %}
 {% block content %}
 {% set act = url_for('hrm_perf.review_action', rid=rv.id, action='__') %}
@@ -16,7 +17,7 @@
 </div>{% if rv.scores %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.sheet', rid=rv.id) }}" data-i18n="hrm.perf.sheet.open">The form, as on paper</a>{% endif %}</div>
 
 <nav class="hre-tabs" aria-label="Steps">
-  {% for s in ('self_review', 'manager_review', 'manager_confirm', 'calibration', 'hr_signoff') %}
+  {% for s in ('self_review', 'manager_review', 'manager_confirm', 'calibration', 'fm_approval', 'hr_signoff') %}
   <span class="tag {{ 'hre-warn' if s in steps }}" style="min-height:40px;display:inline-flex;align-items:center" data-i18n="hrm.perf.step.{{ s }}">{{ s|replace('_', ' ') }}</span>
   {% endfor %}
 </nav>
@@ -129,14 +130,15 @@
 </div>
 {% endif %}
 
-{# ------------------------------------------- the supervisor's own manager #}
-{% if mine.get('manager_confirm') %}
-<form method="post" action="{{ act|replace('__', 'confirm') }}" class="panel hre-sec" data-once>{{ m.csrf() }}<input type="hidden" name="task" value="{{ mine.manager_confirm.id }}">
-  <div class="panel-head"><h3 data-i18n="hrm.perf.step.manager_confirm">Upper manager's confirmation</h3></div>
+{# ------------------------------------------- the supervisor's own manager, the factory manager #}
+{% if up %}
+<form method="post" action="{{ act|replace('__', 'confirm') }}" class="panel hre-sec" data-once>{{ m.csrf() }}<input type="hidden" name="task" value="{{ mine[up].id }}">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.step.{{ up }}">{{ up|replace('_', ' ') }}</h3></div>
   <div class="panel-pad">
     <div class="field"><label for="ur" data-i18n="hrm.perf.f.reason">Reason (when sending back)</label><textarea id="ur" name="reason" maxlength="2000"></textarea></div>
-    <p class="muted" style="font-size:13px" data-i18n="hrm.perf.up.sign_hint">Your name and signature go on the manager's line of the form, then HR reviews it.</p>
-    <div class="hre-acts"><button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.perf.up.go">Confirm</button>
+    {% if up == 'manager_confirm' %}<p class="muted" style="font-size:13px" data-i18n="hrm.perf.up.sign_hint">Your name and signature go on the manager's line of the form, then HR reviews it.</p>
+    {% else %}<p class="muted" style="font-size:13px" data-i18n="hrm.perf.fm.go_hint">After you approve, the HR manager signs it. Send back returns it to HR's review.</p>{% endif %}
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.perf.{{ 'fm' if up == 'fm_approval' else 'up' }}.go">Confirm</button>
       <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.perf.rv.send_back">Send back</button></div>
   </div>
 </form>
@@ -220,7 +222,7 @@
 {% endif %}
 
 {# ------------------------------------------------- HR: withdraw / skip self #}
-{% if level == 'hr' and can('hrm_perf_manage') and rv.status in ('self_review', 'manager_review', 'manager_confirm', 'calibration', 'pending_signoff') %}
+{% if level == 'hr' and can('hrm_perf_manage') and rv.status in ('self_review', 'manager_review', 'manager_confirm', 'calibration', 'fm_approval', 'pending_signoff') %}
 <form method="post" class="panel hre-sec">{{ m.csrf() }}
   <div class="panel-head"><h3 data-i18n="hrm.perf.rv.hr_title">HR actions</h3></div>
   <div class="panel-pad">

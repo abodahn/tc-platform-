@@ -245,7 +245,13 @@ def run():
         check("calibration send-back -> manager review again", ok and rv(r1)["status"] == "manager_review")
         ok, _ = P.manager_submit(r1, mform, U("pf.mgr"))
         check("manager resubmits -> calibration", ok and rv(r1)["status"] == "calibration")
+        def fm_ok(rid):
+            """The factory manager approves what HR reviewed (its own tests: tests_confirm)."""
+            t = q1("SELECT id FROM hrm_wf_tasks WHERE instance_id=? AND step_key='fm_approval' AND status='open'", rv(rid)["wf_instance_id"])
+            return bool(t) and P.confirm(rid, U("pf.fm"), "approve", None, str(t["id"])) == (True, "fm_approval")
+
         ok, _ = P.calibrate(r1, {"final_rating": "4", "calibration_note": "In line with the line"}, U("pf.od"), "approve")
+        check("calibrated -> the factory manager", ok and rv(r1)["status"] == "fm_approval" and fm_ok(r1))
         check("calibrated -> pending sign-off", ok and rv(r1)["status"] == "pending_signoff" and rv(r1)["final_rating"] == 4)
         check("HR OD cannot sign off (role)", P.signoff(r1, U("pf.od"), "approve")[1] == "hrm.perf.err.not_your_step")
 
@@ -253,6 +259,7 @@ def run():
         R2 = rv(r2)
         P.manager_submit(r2, MultiDict(rate(R2, lambda i: "3", lambda i: "3")), U("pf.mgr"))
         P.calibrate(r2, {"final_rating": "3", "calibration_note": "Meets"}, U("pf.hrm"), "approve")
+        fm_ok(r2)
         check("SoD: the calibrator cannot sign off (the step is not even theirs: two decisions, two people)",
               P.signoff(r2, U("pf.hrm"), "approve") == (False, "hrm.perf.err.not_your_step"))
         check("sign-off refused without a saved digital signature",
