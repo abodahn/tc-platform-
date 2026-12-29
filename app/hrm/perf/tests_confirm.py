@@ -41,11 +41,12 @@ def run():
         for code, up in boss_of.items():
             emp[code] = sql("INSERT INTO prob_employees (employee_code, employee_name, department, dept_id, active, is_deleted, hire_date, manager_employee_id) "
                             "VALUES (?,?,'Demo',?,1,0,'2024-01-05',?)", code, "Demo " + code, dept if code[0] in "WS" else None, emp.get(up))
-        for un, role in ((*((u, "normal_user") for u in users), ("c.sub", "normal_user"), ("c.od", "hr_od"), ("c.hrm", "hr_manager"), ("c.adm", "super_admin"))):
+        for un, role in ((*((u, "normal_user") for u in users), ("c.sub", "normal_user"), ("c.od", "hr_od"), ("c.hrm", "hr_manager"), ("c.fm", "factory_manager"), ("c.adm", "super_admin"))):
             uid[un] = sql("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) VALUES (?,'x',?,?,1,'2026-01-01')", un, "Name " + un, role)
         for un, code in users.items():
             sql("UPDATE prob_employees SET user_id=? WHERE id=?", uid[un], emp[code])
             sql("UPDATE users SET hrm_link_verified=1 WHERE id=?", uid[un])
+        sql("UPDATE users SET is_active=0 WHERE role='factory_manager'")      # their step has its own part below
         U = lambda un: sql("SELECT * FROM users WHERE id=?", uid[un])[0]
 
         def client(un):
@@ -396,6 +397,166 @@ def run():
         page = client("c.od").get(f"/hr/perf/lifecycle/{emp['W-7']}").get_data(as_text=True)
         check("the employee's timeline names the step", "hrm.perf.lc.s.manager_confirm" in page or st("W-7") != ["manager_confirm"], st("W-7"))
 
+        # ---- the factory manager approves what HR reviewed, before the HR manager signs -----------------
+        FM = "/hr/perf/factory-approval"
+        sql("UPDATE users SET is_active=1 WHERE id=?", uid["c.fm"])
+        for x in ("S-1", "S-2"):
+            sql("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", emp["TOP"], emp[x])
+        for w, b in boss_of.items():
+            if w[0] == "W":
+                sql("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", emp[b], emp[w])
+        P.follow_file()
+
+        def reach(name, *codes, step="fm_approval"):
+            """A new cycle with these people rated, confirmed and, for the factory manager, reviewed by HR (OD)."""
+            c = cycle(name)
+            for w in codes:
+                rate({"S-1": "c.s1", "S-2": "c.s2", "BOSS": "c.boss"}[boss_of[w]], w)
+                if st(w) == ["manager_confirm"]:
+                    act("c.top", w, "confirm", decision="approve")
+                if step == "fm_approval":
+                    P.calibrate(rid[w], {"final_rating": "4", "calibration_note": "HR note"}, U("c.od"), "approve")
+            return c
+        fm = client("c.fm")
+        fm_groups = lambda un="c.fm": {x["name"]: [r["employee_code"] for r in x["rows"]] for x in P.to_confirm(U(un), "fm_approval")}
+        c5 = reach("Factory manager", "W-1", "W-2")
+        sql("UPDATE prob_employees SET department='Sewing' WHERE id=?", emp["W-1"])
+        sig = P.signoff(rid["W-1"], U("c.hrm"), "approve")
+        check("HR's review goes to the factory manager; the HR manager cannot sign yet", st("W-1", "W-2") == ["fm_approval"] * 2 and sig == (False, "hrm.perf.err.not_your_step")
+              and not {rv(w)["wf_instance_id"] for w in ("W-1", "W-2")} & {t["instance_id"] for t in wf.pending_for(U("c.hrm"))} and sorted(sum(fm_groups().values(), [])) == ["W-1", "W-2"], (st("W-1", "W-2"), sig, fm_groups()))
+        for un in ("c.s1", "c.top", "c.od", "c.hrm", "c.boss", "c.adm"):
+            act(un, "W-1", "confirm", decision="approve")
+            client(un).post(FM, data={"_csrf": "tok", "did": "0", "tasks": str(task("W-1")["id"])})
+        fm.post("/hr/team/confirm", data={"_csrf": "tok", "did": "0", "tasks": str(task("W-1")["id"])})
+        check("nobody else approves it, and not from the managers' list", st("W-1") == ["fm_approval"], st("W-1"))
+        page, box = fm.get(FM).get_data(as_text=True), fm.get("/hr/approvals").get_data(as_text=True)
+        check("their page: the people, the score and HR's rating; the inbox leads to it with the number", "Demo W-1" in page and "80%" in page and P.rating_label(rv("W-1"), 4) in page and "hrm.perf.fm.title" in page
+              and f'href="{FM}"' in box and "<bdi>(2)</bdi>" in box and "hrm.ap.empty" not in box and "Demo W-1" not in box)
+        page = fm.get(f"/hr/perf/appraisals/{rid['W-1']}").get_data(as_text=True)
+        check("the review opens for them with both buttons, its way back is the list, and the paper form has no line for them", 'action="/hr/perf/appraisals/%d/confirm"' % rid["W-1"] in page and 'value="reject"' in page
+              and f'data-parent="{FM}"' in page and "<button" not in fm.get(f"/hr/perf/appraisals/{rid['W-1']}/sheet").get_data(as_text=True).split('class="sh-sign"')[1].split("hrm.perf.sheet.confirm")[0])
+        check("HR's cycle cannot be closed over it", P.cycle_close(c5, U("c.od")) == (False, "hrm.perf.err.reviews_open"))
+        old = task("W-1")["id"]
+        act("c.fm", "W-1", "confirm", decision="reject")
+        got = st("W-1")
+        r = act("c.fm", "W-1", "confirm", decision="reject", reason="Absent for a month")
+        page = client("c.od").get(f"/hr/perf/appraisals/{rid['W-1']}").get_data(as_text=True)
+        check("sent back only with a reason, to HR's review, which reads it; the supervisor does not", got == ["fm_approval"] and st("W-1") == ["calibration"] and r.location.endswith(FM)
+              and "Absent for a month" in page and "hrm.perf.step.fm_approval" in page.split("Absent for a month")[0].rsplit("hre-note", 1)[1]
+              and "Absent" not in client("c.s1").get(f"/hr/perf/appraisals/{rid['W-1']}").get_data(as_text=True), (got, st("W-1"), r.location))
+        b = P.bulk(U("c.od"), {"cycle": str(c5), "status": "calibration"})
+        check("... and it is not confirmed again with the whole list", b is None or rid["W-1"] not in b["to"], b)
+        P.calibrate(rid["W-1"], {"calibration_note": "Lower it"}, U("c.od"), "reject")
+        rate("c.s1", "W-1", 2)
+        act("c.top", "W-1", "confirm", decision="approve")
+        page = client("c.od").get(f"/hr/perf/appraisals/{rid['W-1']}").get_data(as_text=True)
+        check("... new marks since: the old reason is no longer shown as if it were about them", st("W-1") == ["calibration"] and "hre-note" not in page.split("Absent for a month")[0][-300:], st("W-1"))
+        P.calibrate(rid["W-1"], {"final_rating": "3", "calibration_note": "Lowered"}, U("c.od"), "approve")
+        act("c.fm", "W-1", "confirm", decision="approve", task=old)
+        check("a page from before the change does not approve the new rating", st("W-1") == ["fm_approval"], st("W-1"))
+        r = act("c.fm", "W-1", "confirm", decision="approve")
+        check("approved: only now it is with the HR manager, who signs", st("W-1", "W-2") == ["pending_signoff", "fm_approval"] and r.location.endswith(FM) and P.signoff(rid["W-1"], U("c.hrm"), "approve")[0]
+              and st("W-1") == ["shared"] and fm.get(f"/hr/perf/appraisals/{rid['W-1']}").status_code == 404, (st("W-1", "W-2"), r.location))
+        check("HR may withdraw one that waits for them", P.review_cancel(rid["W-2"], {"reason": "left"}, U("c.od"))[0] and st("W-2") == ["cancelled"] and not fm_groups())
+
+        # together: HR's list, the factory manager's list, the signer's list
+        c6 = reach("Together", "W-1", "W-2", "W-3", "W-4", step="calibration")
+        sql("UPDATE prob_employees SET dept_id=(SELECT MIN(id) FROM hrm_departments WHERE id<>?), department='Cutting' WHERE id=?", dept, emp["W-4"])
+        sql("UPDATE notifications SET is_read=1")
+        f = {"cycle": str(c6), "status": "calibration"}
+        got = P.bulk_approve(U("c.od"), f, {"note": "ok", "tasks": P.bulk(U("c.od"), f)["tasks"]})
+        check("HR confirms a list together: the factory manager hears once", got[0] and got[1][0] == 4 and set(st("W-1", "W-2", "W-3", "W-4")) == {"fm_approval"} and bells("c.fm") == 1, (got, bells("c.fm")))
+        check("one group for each department", sorted(map(len, fm_groups().values())) == [1, 3], fm_groups())
+        page = fm.get(FM).get_data(as_text=True)
+        form = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)"', page.split('id="up"')[1].split("</form>")[0]), _csrf="tok")
+        r = fm.post(FM, data=dict(form, of=next(x["id"] for x in P.to_confirm(U("c.fm"), "fm_approval") if len(x["rows"]) == 1)))
+        check("one department", st("W-4") == ["pending_signoff"] and set(st("W-1", "W-2", "W-3")) == {"fm_approval"} and r.location.endswith("did=1") and FM in r.location, (r.location, st("W-4")))
+        sql("UPDATE notifications SET is_read=1")
+        was, P.BULK_SECONDS = P.BULK_SECONDS, -1
+        try:
+            r, n = fm.post(FM, data=form), 1
+            while r.status_code == 200 and n < 9:
+                page = r.get_data(as_text=True)
+                r, n = fm.post(FM, data=dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)"', page.split('id="up"')[1].split("</form>")[0]), _csrf="tok")), n + 1
+        finally:
+            P.BULK_SECONDS = was
+        check("the rest together, a long list going on by itself; the HR manager hears once", n == 3 and "g.submit()" in page and r.location.endswith("did=3") and set(st("W-1", "W-2", "W-3")) == {"pending_signoff"}
+              and bells("c.hrm") == 1, (n, r.location, st("W-1", "W-2", "W-3"), bells("c.hrm")))
+        b = P.bulk(U("c.hrm"), {"cycle": str(c6), "status": "pending_signoff"})
+        check("... and signs them together", b["n"] == 4 and P.bulk_approve(U("c.hrm"), {"cycle": str(c6), "status": "pending_signoff"}, b)[1][0] == 4 and set(st("W-1", "W-2", "W-3", "W-4")) == {"shared"}, b)
+
+        # a department nobody wrote down is a group of its own
+        reach("No department", "W-1", "W-2", "W-3")
+        sql("UPDATE prob_employees SET dept_id=NULL, department='' WHERE id=?", emp["W-3"])
+        alone = next(x for x in P.to_confirm(U("c.fm"), "fm_approval") if [r["employee_code"] for r in x["rows"]] == ["W-3"])
+        fm.post(FM, data={"_csrf": "tok", "did": "0", "of": alone["id"], "tasks": " ".join(str(task(w)["id"]) for w in ("W-1", "W-2", "W-3"))})
+        check("the button of people without a department approves only them", st("W-1", "W-2", "W-3") == ["fm_approval", "fm_approval", "pending_signoff"], (alone["id"], st("W-1", "W-2", "W-3")))
+        sql("UPDATE prob_employees SET dept_id=?, department='Demo' WHERE id=?", dept, emp["W-3"])
+
+        # HR's reviewer as his substitute
+        c8 = reach("Substitute", "W-1", "W-2", step="calibration")
+        P.calibrate(rid["W-1"], {"final_rating": "4", "calibration_note": "ok"}, U("c.hrm"), "approve")
+        P.calibrate(rid["W-2"], {"final_rating": "4", "calibration_note": "ok"}, U("c.od"), "approve")
+        sql("INSERT INTO hrm_delegations (from_user_id, to_user_id, start_date, end_date, active, created_at) VALUES (?,?,'2020-01-01','2999-01-01',1,'x')", uid["c.fm"], uid["c.hrm"])
+        here = lambda un: {t["subject_id"] for t in wf.pending_for(U(un)) if t["step_key"] == "fm_approval" and t["instance_id"] in {rv(w)["wf_instance_id"] for w in ("W-1", "W-2")}}
+        check("the factory manager's substitute does not approve what they reviewed for HR themselves", here("c.hrm") == {emp["W-2"]} and here("c.fm") == {emp["W-1"], emp["W-2"]}, (here("c.hrm"), here("c.fm")))
+        sql("UPDATE hrm_delegations SET active=0")
+
+        # HR put it in the name of one of two factory managers, who may not take it any more
+        uid["c.fm2"] = sql("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) VALUES ('c.fm2','x','FM 2','factory_manager',1,'x')")
+        named = lambda w: sql("UPDATE hrm_wf_tasks SET assignee_user_id=?, assignee_role=NULL, named_by='c.hrm' WHERE id=?", uid["c.fm2"], task(w)["id"])
+        named("W-1"), named("W-2")
+        on_conn(lambda c: wf.reassign_tasks(c, uid["c.fm2"], "left", "c.adm", to_user_id=uid["c.boss"], employee_id=emp["W-1"]))
+        sql("UPDATE users SET is_active=0 WHERE id=?", uid["c.fm2"])
+        sweep()
+        check("it goes back to the other factory manager, not to the leaver's manager, and the night does not skip it", st("W-1", "W-2") == ["fm_approval"] * 2
+              and [(task(w)["assignee_user_id"], task(w)["assignee_role"]) for w in ("W-1", "W-2")] == [(None, "factory_manager")] * 2, [task(w) for w in ("W-1", "W-2")])
+
+        # nobody may take it: the case goes on without it, never to the CEO
+        uid["c.ceo"] = sql("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) VALUES ('c.ceo','x','CEO','ceo',1,'x')")
+        sql("UPDATE hrm_wf_tasks SET assignee_user_id=?, assignee_role=NULL, named_by='c.hrm' WHERE id=?", uid["c.fm"], task("W-2")["id"])
+        sql("UPDATE users SET is_active=0 WHERE id=?", uid["c.fm"])
+        on_conn(lambda c: wf.reassign_tasks(c, uid["c.fm"], "account switched off", "c.adm"))
+        got = task("W-2")["assignee_role"], [t for t in wf.pending_for(U("c.ceo")) if t["step_key"] == "fm_approval"] + sql("SELECT id FROM notifications WHERE ext_key LIKE ?", f"hrm:stuck:{task('W-2')['id']}%")
+        from app.hrm.admin.services import mark_empty, matrix
+        line = next(s for p in mark_empty(matrix()) if p["key"] == "p7a_appraisal" for s in p["steps"] if s["key"] == "fm_approval")
+        sweep()
+        check("one HR had put in his name, and his account is switched off: not to the CEO, the night goes on to the signature; the approval matrix says so", got == ("factory_manager", []) and st("W-1", "W-2") == ["pending_signoff"] * 2
+              and line["empty"] and [x["en"] for x in line["stands_in"]] == ["the step is skipped"], (got, st("W-1", "W-2"), line))
+        sql("UPDATE users SET is_active=1 WHERE id=?", uid["c.fm"])
+        cycle("Own people")
+        sql("UPDATE prob_employees SET user_id=? WHERE id=?", uid["c.fm"], emp["S-2"])
+        sql("UPDATE users SET hrm_link_verified=1 WHERE id=?", uid["c.fm"])
+        rate("c.fm", "W-5")
+        act("c.top", "W-5", "confirm", decision="approve")
+        P.calibrate(rid["W-5"], {"final_rating": "4", "calibration_note": "ok"}, U("c.od"), "approve")
+        check("the factory manager's own worker, rated by them: they do not approve it too, it goes on to the signature", st("W-5") == ["pending_signoff"], st("W-5"))
+        sql("UPDATE prob_employees SET user_id=? WHERE id=?", uid["c.s2"], emp["S-2"])
+        reach("Account off", "W-1", "W-2")
+        sql("UPDATE users SET is_active=0 WHERE id=?", uid["c.fm"])
+        sql("UPDATE notifications SET is_read=1")
+        sweep()
+        rang = len(sql("SELECT n.id FROM notifications n JOIN hrm_wf_tasks t ON n.ext_key LIKE 'hrm:task:' || t.id || ':c.hrm%' WHERE n.is_read=0 AND t.step_key='hr_signoff'"))
+        check("the account is switched off while they wait: the night sends them on to the HR manager, with one bell", st("W-1", "W-2") == ["pending_signoff"] * 2 and rang == 1
+              and P.signoff(rid["W-1"], U("c.hrm"), "approve")[0] and not sql("SELECT id FROM notifications WHERE target_user='c.ceo' AND is_read=0"), (st("W-1", "W-2"), rang))
+        reach("Nobody", "W-3")
+        check("no factory manager account at all: straight to the HR manager", st("W-3") == ["pending_signoff"], st("W-3"))
+        sql("UPDATE users SET is_active=1 WHERE id=?", uid["c.fm"])
+        c7 = reach("Open since the last version", "W-1", step="calibration")
+        d = json.loads(sql("SELECT definition_json FROM hrm_wf_instances WHERE id=?", rv("W-1")["wf_instance_id"])[0]["definition_json"])
+        d.update(version=2, steps=[dict(s, on_approve="hr_signoff") if s["key"] == "calibration" else s for s in d["steps"] if s["key"] != "fm_approval"])
+        sql("UPDATE hrm_wf_instances SET definition_json=?, version=2 WHERE id IN (SELECT wf_instance_id FROM hrm_appr_reviews WHERE cycle_id=?)", json.dumps(d), c7)
+        P.follow_file()
+        P.calibrate(rid["W-1"], {"final_rating": "4", "calibration_note": "ok"}, U("c.od"), "approve")
+        check("an appraisal open since the version before gets the step at the next scheduler pass", st("W-1") == ["fm_approval"], st("W-1"))
+        page = client("c.od").get(f"/hr/perf/lifecycle/{emp['W-1']}").get_data(as_text=True)
+        check("the timeline names the step", "hrm.perf.lc.s.fm_approval" in page)
+        pages = {u: client("c.od").get(u).status_code for u in (f"/hr/perf/cycles/{c7}", "/hr/perf", f"/hr/perf/appraisals?cycle={c7}&status=fm_approval")}
+        check("HR's pages open with its status", set(pages.values()) == {200}, pages)
+        act("c.fm", "W-1", "confirm", decision="approve")
+        page = fm.get(FM).get_data(as_text=True)
+        check("nothing waiting: the page and the inbox say so", "hrm.perf.fm.none" in page and 'id="up"' not in page and "hrm.ap.empty" in fm.get("/hr/approvals").get_data(as_text=True))
+
         # ---- every page and text ------------------------------------------------------------------
         pages = {u: client("c.od").get(u).status_code for u in (f"/hr/perf/cycles/{c2}", "/hr/perf", f"/hr/perf/appraisals?cycle={c2}&status=manager_confirm")}
         check("HR's pages open with the new status", set(pages.values()) == {200}, pages)
@@ -404,7 +565,8 @@ def run():
         root = __import__("pathlib").Path(app.root_path) / "static" / "i18n"
         text = {lg: json.loads((root / f"{lg}.json").read_text(encoding="utf-8")) for lg in ("en", "ar", "tr")}
         used = set(re.findall(r'data-i18n="(hrm\.perf\.[\w.]+)"', "".join((root.parents[1] / "templates" / "hrm" / "perf" / x).read_text(encoding="utf-8") for x in ("confirm.html", "review.html", "team.html", "_m.html"))))
-        check("every text is there in the three languages", not [(lg, k) for lg in text for k in used | {"hrm.perf.st.manager_confirm", "hrm.wf.step.p7a_appraisal.manager_confirm", "hrm.adm.mx.as.manager_above"}
+        check("every text is there in the three languages", not [(lg, k) for lg in text for k in used | {"hrm.adm.mx.as.manager_above"} | {x + s for s in P.CONFIRMS for x in ("hrm.perf.st.", "hrm.perf.step.", "hrm.perf.lc.s.", "hrm.wf.step.p7a_appraisal.")}
+                                                                  | {f"hrm.perf.{x}.{k}" for x in ("up", "fm") for k in ("title", "sub", "hint", "all", "group", "go", "none")}
                                                                   if not k.endswith(".") and not text[lg].get(k)])
     print("\nALL OK" if not FAIL else f"\n{len(FAIL)} FAILED: {FAIL}")
     return not FAIL

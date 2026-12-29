@@ -298,7 +298,7 @@ def matrix():
                           "condition": s.get("condition"), "group": s.get("parallel_group"),
                           "reject": "back" if (r or "").startswith("goto:") else (r or "none"),
                           "reject_to": r[5:] if (r or "").startswith("goto:") else None,
-                          "sla": s.get("sla_hours"), "sig": bool(s.get("requires_signature"))})
+                          "sla": s.get("sla_hours"), "sig": bool(s.get("requires_signature")), "optional": bool(s.get("optional"))})
         out.append({"key": pk, "title": d["title"], "version": d["version"], "start": d["start"], "steps": steps,
                     "knobs": [k for k in ROUTING if META[k]["routing"][0] == pk]})
     return out
@@ -328,8 +328,11 @@ def who(a):
     return [role_name(r) for r in a[5:].split("|") if r]
 
 
+_SKIPPED = {"en": "the step is skipped", "ar": "تُتخطى الخطوة", "tr": "adım atlanır"}
+
+
 def mark_empty(procs):
-    """On matrix() rows: `empty` = nobody active holds the step's role, `stands_in` = the desk it goes to."""
+    """On matrix() rows: `empty` = nobody active holds the step's role, `stands_in` = the desk it goes to (an optional step: none, it is skipped)."""
     conn = get_db()
     try:
         rmap, seen = wf.role_map(conn), {}
@@ -337,6 +340,9 @@ def mark_empty(procs):
         for p in procs:
             for s in p["steps"]:
                 role = s["assignee"][5:] if s["assignee"].startswith("role:") else None
+                if role and s.get("optional"):
+                    s["empty"], s["stands_in"] = not wf._holders(conn, role, rmap, users=users), [_SKIPPED]
+                    continue
                 if role and (role, p["key"], s["kind"]) not in seen:
                     r, ids = wf._backup(conn, role, set(), rmap, p["key"], s["kind"], users)
                     seen[role, p["key"], s["kind"]] = (r != role or not ids, who("role:" + r) if ids else [])

@@ -694,7 +694,7 @@ def dashboard():
         if to_rate(current_user(), 0)[1]:        # a line manager whose people wait for their marks: that comes first
             return redirect(url_for("hrm_perf.team"))
         if confirm_tasks(current_user()):        # then the marks their supervisors gave
-            return redirect(url_for("hrm_perf.confirm"))
+            return redirect(url_for("hrm_perf.confirm", step="manager_confirm"))
         if len(scope) == 1:
             return redirect(url_for("main.module", key=next(iter(scope))))
         return redirect(url_for("main.launcher"))

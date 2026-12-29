@@ -659,7 +659,7 @@ def take_ratings(user, pid, form):
             raise Err("hrm.comp.mp.err.appraisal")
         got = {r["employee_id"]: r for r in conn.execute(
             "SELECT employee_id, status, score, final_rating FROM hrm_appr_reviews WHERE cycle_id=? AND score IS NOT NULL AND "
-            "status IN ('manager_confirm','calibration','pending_signoff','shared','appealed','completed')", (cy["id"],)).fetchall()}
+            "status IN ('manager_confirm','calibration','fm_approval','pending_signoff','shared','appealed','completed')", (cy["id"],)).fetchall()}
         R, lines, ids, me = M.prepare(p["rules"], p["as_of"]), _lines(conn, pid), _ids(conn), my_emp(conn, user)
         readers = {r["emp"] for r in conn.execute("SELECT u.*, e.id AS emp FROM prob_employees e JOIN users u ON u.id=e.user_id").fetchall()
                    if r["emp"] in got and allowed(dict(r))} if form.get("unsigned") else ()

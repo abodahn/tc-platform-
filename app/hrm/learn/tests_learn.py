@@ -119,8 +119,9 @@ def i18n_checks():
     dyn |= {f"hrm.perf.lc.s.{k}" for k in ("active", "superseded", "expired", "ended", "in_review", "rejected",
                                            "approved", "applied", "in_progress", "completed", "cancelled",
                                            "confirmed", "dismissed", "draft", "closed", "passed", "extended",
-                                           "failed", "open", "self_review", "manager_review", "manager_confirm", "calibration",
+                                           "failed", "open", "self_review", "manager_review", "manager_confirm", "calibration", "fm_approval",
                                            "pending_signoff", "shared", "appealed")}
+    dyn |= {f"hrm.perf.{x}.{k}" for x in ("up", "fm") for k in ("title", "sub", "hint", "all", "group", "go", "none")}
     missing = sorted(k for k in used | dyn if k not in d["en"])
     check("every lane E key the pages / code use exists", not missing, missing[:25])
     return d

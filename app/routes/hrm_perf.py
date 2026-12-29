@@ -364,7 +364,7 @@ def review_action(rid, action):
     _done(res, "hrm.perf.msg.submitted" if action in ("self", "manager", "confirm", "calibrate", "signoff") and submit
           else "hrm.perf.msg.saved")
     if action == "confirm" and res[0]:          # on to the next one
-        return redirect(url_for("hrm_perf.confirm"))
+        return redirect(url_for("hrm_perf.confirm", step=res[1]))
     conn = get_db()
     try:
         rv = P.get_review(conn, rid)
@@ -414,24 +414,26 @@ def team():
                            team_ok=team_ok, to_confirm=len(P.confirm_tasks(user)), proxy=P.may_sign_for(user, "signed_by_proxy", rows), active="hrm_team_appraisals")
 
 
-@bp.route("/team/confirm", methods=["GET", "POST"])
+@bp.route("/team/confirm", methods=["GET", "POST"], defaults={"step": "manager_confirm"})
+@bp.route("/perf/factory-approval", methods=["GET", "POST"], defaults={"step": "fm_approval"})
 @login_required
-def confirm():
-    """The marks this user's supervisors gave, to confirm for one supervisor's workers or for all of them together."""
+def confirm(step):
+    """The marks this user's supervisors gave, or for the factory manager what HR reviewed: to confirm for one group or for all together."""
     user, f, left, rung = _u(), request.form, 0, ""
     did = (f if request.method == "POST" else request.args).get("did", 0, type=int)      # the address still carries the last list's
     if request.method == "POST":
-        n, left, rung = P.confirm_many(user, f)
+        n, left, rung = P.confirm_many(user, f, step)
         did, left = did + n, n and left
         if not left:                    # else the page below sends the same form again by itself
             _done((bool(did), "hrm.perf.err.bulk_none"))
-            return redirect(url_for("hrm_perf.confirm", did=did or None))
+            return redirect(url_for("hrm_perf.confirm", step=step, did=did or None))
     conn = get_db()
     try:
         team_ok = P.has_team(conn, user) or P.can(user, PV)         # a substitute may have no team page to go back to
     finally:
         conn.close()
-    return render_template("hrm/perf/confirm.html", groups=P.to_confirm(user), did=did, left=left, rung=rung, team_ok=team_ok, active="hrm_team_appraisals")
+    return render_template("hrm/perf/confirm.html", groups=[] if left else P.to_confirm(user, step), did=did, left=left, rung=rung, fm=step == "fm_approval",
+                           team_ok=team_ok, active="hrm_inbox" if step == "fm_approval" else "hrm_team_appraisals")
 
 
 @bp.route("/perf/goals")

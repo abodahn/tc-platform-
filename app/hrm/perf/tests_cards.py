@@ -75,6 +75,8 @@ def run():
             uid[un] = sql("INSERT INTO users (username, password_hash, full_name, role, is_active, scope_department, created_at) "
                           "VALUES (?,'x',?,?,1,?,'2026-01-01')", un, un, role, scope)
 
+        sql("UPDATE users SET is_active=0 WHERE role='factory_manager'")      # nobody in that post: HR's review goes straight to the signature
+
         def link(un, code):
             sql("UPDATE prob_employees SET user_id=? WHERE id=?", uid[un], emp[code])
             sql("UPDATE users SET hrm_link_verified=1 WHERE id=?", uid[un])
@@ -875,6 +877,7 @@ def run():
         client("q.hrm").post("/hr/rate/F-1", data=form(*[4] * 11, rid=str(rid["F-1"])))
         sql("UPDATE users SET sig_png='data:image/png;base64,AAAA' WHERE username='q.fm'")
         err = P.calibrate(rid["F-1"], {"final_rating": "4", "calibration_note": "ok"}, U("q.od"), "approve")
+        P.confirm(rid["F-1"], U("q.fm"), "approve", None, str(held("F-1")["id"]))
         got = rv("F-1")["status"], has("q.hrm", "F-1"), "Demo F-1" in client("q.fm").get("/hr/approvals").get_data(as_text=True)
         page = client("q.fm").get(f"/hr/perf/appraisals/{rid['F-1']}").get_data(as_text=True)
         check("... it is on their approvals page, opens, and its Back button leads there", "Demo F-1" in page and 'href="/hr/perf/appraisals"' not in page and

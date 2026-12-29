@@ -198,7 +198,7 @@ def _subject_users(conn, emp):
 
 def _blocked(conn, inst, ctx, step=None):
     """Users who may never decide this case: the requester (but see _LINE) and the subject employee."""
-    return {u for u in {inst["requester_user_id"]} if u and (inst["process_key"], step) != _LINE} | _subject_users(conn, _subject_employee(inst, ctx))
+    return {u for u in {inst["requester_user_id"]} if u and (inst["process_key"], step) not in _LINE} | _subject_users(conn, _subject_employee(inst, ctx))
 
 
 def outside_dept(conn, emps):
@@ -245,8 +245,10 @@ def _bars(conn, tasks):
         bar = set(subj.get(emp[t["id"]], ()))
         if t["kind"] == "decision":
             bar |= rated.get(t["instance_id"], set())
-            if (t["process_key"], t["step_key"]) != _LINE:
-                bar |= {t["requester_user_id"]} | {u for s, u in done.get(t["instance_id"], ()) if s not in (t["step_key"], _LINE[1])}
+            if (t["process_key"], t["step_key"]) not in _LINE:
+                bar |= {t["requester_user_id"]} | {u for s, u in done.get(t["instance_id"], ()) if s != t["step_key"] and (t["process_key"], s) not in _LINE}
+            elif t["step_key"] == "fm_approval":            # who reviewed it for HR does not approve it too, as his substitute
+                bar |= {u for s, u in done.get(t["instance_id"], ()) if s == "calibration"}
         else:
             bar.discard(t["assignee_user_id"])
             bar |= {u for s, u in done.get(t["instance_id"], ()) if s in other(t)}
@@ -280,9 +282,10 @@ def _bar(conn, inst, *step):
 # (process, work step): the decisions whose signer never does that work too: one person must not approve a
 # loan (as a delegate, say) and pay it out. Not the monthly payroll: there Finance does both by design.
 _OTHER_HAND = {("p23a_advance", "disburse"): ("payroll_manager",)}
-# The manager above who confirms a supervisor's marks speaks for the line, not for HR: it bars them from no HR step and no HR
-# step bars them from it. Nor does having been the direct manager when the cycle was launched (the instance's requester).
-_LINE = ("p7a_appraisal", "manager_confirm")
+# The manager above who confirms a supervisor's marks, and the factory manager who approves what HR reviewed, speak for the line,
+# not for HR: it bars them from no HR step (the factory manager stands in for the HR manager's signature) and no HR step bars
+# them from it (but see _bars: HR's own review does, at the factory manager's step). Nor does having been the direct manager when the cycle was launched (the instance's requester).
+_LINE = {("p7a_appraisal", "manager_confirm"), ("p7a_appraisal", "fm_approval")}
 
 
 # --- stand-ins: role map + backup roles --------------------------------------------------
@@ -508,13 +511,14 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
             _log(conn, inst["id"], "skip", "system", key, step["on_approve"], step.get("condition"))
             last, key = step, step["on_approve"]
             continue
-        if step.get("optional"):
-            uid = _resolve(conn, inst, ctx, step["assignee"])[0]
-            if not uid or uid in _bar(conn, dict(inst, context_json=json.dumps(ctx)), step["kind"], key, uid, step["assignee"]):
+        rmap = role_map(conn)
+        if step.get("optional"):                # only its own person or desk takes it: no backup, the case goes on without it
+            uid, role = _resolve(conn, inst, ctx, step["assignee"])
+            who = {uid} - {None} if not step["assignee"].startswith("role:") else _holders(conn, role, rmap)
+            if not who - _bar(conn, dict(inst, context_json=json.dumps(ctx)), step["kind"], key, uid, step["assignee"]):
                 _log(conn, inst["id"], "skip", "system", key, step["on_approve"], f"{step['assignee']}: {_NOBODY_WHY}")
                 last, key = step, step["on_approve"]
                 continue
-        rmap = role_map(conn)
         if not grp and _signed_before(conn, inst, ctx, step, rmap):
             _log(conn, inst["id"], "skip", "system", key, step["on_approve"], f"{step['assignee']}: {_SIGNED_WHY}")
             last, key = step, step["on_approve"]
@@ -524,7 +528,7 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
         for m in live:
             uid, role = _resolve(conn, inst, ctx, m["assignee"], m.get("fallback_role"))
             now_inst, named = dict(inst, context_json=json.dumps(ctx)), None
-            if (m["kind"] == "task" or (inst["process_key"], m["key"]) == _LINE) and not m["assignee"].startswith("role:"):
+            if (m["kind"] == "task" or (inst["process_key"], m["key"]) in _LINE) and not m["assignee"].startswith("role:"):
                 was = conn.execute("SELECT assignee_user_id AS uid, named_by FROM hrm_wf_tasks WHERE instance_id=? AND step_key=? "
                                    "ORDER BY id DESC LIMIT 1", (inst["id"], m["key"])).fetchone()
                 if was and was["named_by"] and _active(conn, was["uid"]) and \
@@ -662,6 +666,11 @@ def _own(conn, inst, t, uid):
         conn, inst, json.loads(inst["context_json"] or "{}"), t["assignee_scope"] or "role:")[0])
 
 
+def _desk_only(inst, t):
+    """An optional step of a role desk: nobody stands in for it, the case goes on without it."""
+    return (t["assignee_scope"] or "").startswith("role:") and bool(_steps(json.loads(inst["definition_json"])).get(t["step_key"], {}).get("optional"))
+
+
 def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None, named=None, rung=None):
     """Hand one open task to user `uid`, or (none given / not allowed) to `role` or its backups.
     named = the HR user who chose this very person (an automatic move leaves it empty). rung: see act().
@@ -670,10 +679,14 @@ def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None, named=No
     ctx = json.loads(inst["context_json"] or "{}")
     bar = _bar(conn, inst, t["kind"], t["step_key"], uid, t["assignee_scope"]) | set(skip) | (
         set() if _own(conn, inst, t, uid) else _blocked(conn, inst, ctx, t["step_key"]))
-    who = {uid}
+    who, skips = {uid}, False
     if uid in bar or not _active(conn, uid):
-        uid = None
-        role, who = _backup(conn, desk(t) or role or "hr_manager", bar, role_map(conn), inst["process_key"], t["kind"])
+        uid, role, rmap = None, desk(t) or role or "hr_manager", role_map(conn)
+        if _desk_only(inst, t):
+            who = _holders(conn, role, rmap) - bar          # its own desk only
+            skips = not who                                 # nobody there: the night goes on without the step
+        else:
+            role, who = _backup(conn, role, bar, rmap, inst["process_key"], t["kind"])
     if not (conn.execute("UPDATE hrm_wf_tasks SET assignee_user_id=?, assignee_role=?, named_by=? WHERE id=? AND status='open'",
                          (uid, None if uid else role, named if uid else None, t["id"])).rowcount or 0):
         return False
@@ -682,6 +695,8 @@ def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None, named=No
     old = names.get(t["assignee_user_id"]) or f"role:{t['assignee_role']}"
     _log(conn, inst["id"], "reassign", actor, t["step_key"], t["step_key"],
          f"{old} -> {names[uid] if uid else 'role:' + role}: {reason}", t["id"])
+    if skips:
+        return True
     if rung is not None and who:
         who = set(who) - rung
         rung |= who
@@ -712,8 +727,8 @@ def reassign_tasks(conn, from_user_id, reason, actor, to_user_id=None, to_role="
         if employee_id is not None and \
                 _subject_employee(inst, json.loads(inst["context_json"] or "{}")) != int(employee_id):
             continue
-        n += bool(_move(conn, inst, t, reason, actor, to_user_id, to_role, skip={from_user_id},
-                        rung=rung if t["step_key"] == _LINE[1] else None))       # hundreds of them: one bell
+        n += bool(_move(conn, inst, t, reason, actor, None if _desk_only(inst, t) else to_user_id, to_role, skip={from_user_id},
+                        rung=rung if (inst["process_key"], t["step_key"]) in _LINE else None))       # hundreds of them: one bell
     return n
 
 
@@ -1038,7 +1053,9 @@ def daily_sweep():
             defn, ctx, box = json.loads(inst["definition_json"]), json.loads(inst["context_json"] or "{}"), []
             step = _steps(defn).get(t["step_key"])
             optional = step and step.get("optional")
-            if step and (optional or _signed_before(conn, inst, ctx, step, rmap)):
+            if step and _desk_only(inst, t) and _holders(conn, role, rmap) - bar:        # put in one person's name: the desk has others
+                moved += _move(conn, inst, t, "nobody could act on this step", "system", None, role)
+            elif step and (optional or _signed_before(conn, inst, ctx, step, rmap)):
                 if not (conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE id=? AND status='open'", (t["id"],)).rowcount or 0):
                     continue                                    # somebody closed it since the list was read
                 _log(conn, inst["id"], "skip", "system", t["step_key"], step["on_approve"],
