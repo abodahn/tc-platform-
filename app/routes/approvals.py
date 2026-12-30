@@ -1719,7 +1719,7 @@ def detail(pr_id):
     # it carried are lifted out first, then the rows are not sent to anyone else.
     reasons = svc.pr_reasons(bundle["events"], pr, show_commercial, bundle["steps"])
     # Every send-back, drawn over the ladder (owner, 2026-12-23).
-    sb_hist = svc.sendback_history(bundle["events"], pr, bundle["steps"], reasons, show_commercial)
+    sb_hist = svc.sendback_history(bundle["events"], pr, bundle["steps"], reasons)
     # The Warehouse Manager reads the trail too (owner, 2026-12-06).
     if (user or {}).get("role") not in ("super_admin", "warehouse_manager"):
         bundle["events"] = []

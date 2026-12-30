@@ -74,10 +74,10 @@ def run():
         def seq(pid, stage):
             return q("SELECT seq FROM pr_steps WHERE pr_id=? AND stage=?", (pid, stage))[0]["seq"]
 
-        def hist(pid, money=True):
+        def hist(pid):
             b = svc.get_pr(pid)
-            rs = svc.pr_reasons(b["events"], b["pr"], money, b["steps"])
-            return svc.sendback_history(b["events"], b["pr"], b["steps"], rs, money)
+            rs = svc.pr_reasons(b["events"], b["pr"], True, b["steps"])
+            return svc.sendback_history(b["events"], b["pr"], b["steps"], rs)
 
         def page(st, pid):
             cl = app.test_client()
@@ -106,9 +106,9 @@ def run():
         move(a, "cfo")
         h = hist(a)
         ok("signed again: still recorded, no longer live", len(h) == 2 and not any(r["live"] for r in h), h)
-        ok("a reader without prices does not get an old reason",
-           [r["reason"] for r in hist(a, money=False)] == ["", ""]
-           and "price 5,000" not in page("warehouse", a) and "price 5,000" in page("cfo", a))
+        ok("everyone who opens the request reads every old reason, prices or not",
+           all("count — again" in t and "price 5,000 is high" in t
+               for t in (page(st, a) for st in ("req", "warehouse", "purchasing", "cfo"))))
         ok("CFO is not offered the requester, and the server refuses it",
            '<option value="0">' not in page("cfo", a)
            and svc.send_back(a, 0, "x", who["cfo"]) == (False, "bad_target"))

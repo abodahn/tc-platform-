@@ -1432,12 +1432,12 @@ def _sent_back_parts(e):
     return by_label.get(frm, frm), by_label.get(to, to), reason.rsplit(" | withdrawn: ", 1)[0]
 
 
-def sendback_history(events, pr, steps, reasons, show_money):
+def sendback_history(events, pr, steps, reasons):
     """Every time this request went back, oldest first, for the arcs over the
     approval ladder: who sent it, from / to, why, when. "from_i" / "to_i" are the
     dots on today's ladder (0 = the requester), None when that rung is no longer
-    on it. "live": it is still back there. An older reason may quote a price, so
-    a reader without prices gets it only while live, as the page banner does."""
+    on it. "live": it is still back there. Everyone who can open the request reads
+    every reason, old ones too, whether or not they see prices (owner, 2026-12-30)."""
     out = []
     for e in reversed(events or []):          # get_pr() returns them newest first
         if e.get("action") not in ("sent_back", "rejected"):
@@ -1462,9 +1462,6 @@ def sendback_history(events, pr, steps, reasons, show_money):
                 if r["frm"] == sc["from_stage"]:
                     r["live"] = True
                     break
-        for r in out:
-            if not (show_money or r["live"]):
-                r["reason"] = ""
     return out
 
 
