@@ -264,7 +264,7 @@ def pr_xlsx(bundle, money=True):
                if money else [])
             + [cur] + ([_num(it.get("last_order_price"))] if money else [])
             + [pr.get("po_no") or "", _num(it.get("last_stock")),
-               pr.get("payment_condition") or "", pr.get("delivery_condition") or "",
+               P.pay_terms(bundle, it, money), pr.get("delivery_condition") or "",
                _date(it.get("eta") or pr.get("req_del_date")), _lead_days(bundle, it),
                C.ITEM_CLASS_LABELS.get(it.get("item_class") or "", ""),
                _num(it.get("safety_stock"))])

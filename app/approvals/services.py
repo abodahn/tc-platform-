@@ -7068,7 +7068,7 @@ def email_po_to_vendor(pr_id, user, pdf_bytes=None, ip=None, po_id=None):
                 f"Please find attached Purchase Order {p['po_no']} "
                 f"(ref {pr.get('pr_no')}) from T&C Garments.\n\n"
                 f"Total: {float(p.get('grand') or 0):,.2f} {p.get('currency') or pr.get('currency') or ''}\n"
-                f"Payment: {pr.get('payment_condition') or '-'}\n"
+                f"Payment: {_pdf.po_view(bundle, p)[0]['payment_condition'] or '-'}\n"
                 f"Delivery: {pr.get('delivery_condition') or '-'}\n\n"
                 f"Regards,\nT&C Garments — Purchasing")
         atts = [(f"{p['po_no']}.pdf", blob, "application/pdf")] if blob else None
