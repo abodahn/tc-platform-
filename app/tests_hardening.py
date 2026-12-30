@@ -257,13 +257,48 @@ def check_open_redirect():
         r.headers.get("Location", ""))
 
 
+def check_health_page():
+    """The database card asks the database, not the disk: online there is no file."""
+    import app.routes.main as m
+    cl, keep = admin_client(), (m.health_svc.check_all, m._is_pg, m.get_db)
+    m.health_svc.check_all = lambda systems, **k: {}
+    try:
+        m._is_pg = lambda: True
+        page = cl.get("/health").get_data(as_text=True)
+        chk("health: a working database reads OK", ">OK</div>" in page and "Not answering" not in page)
+        chk("health: online it is named PostgreSQL", "PostgreSQL</code>" in page)
+
+        def down():
+            raise RuntimeError("down")
+        m.get_db = down
+        with app.app_context():
+            chk("health: a dead database is reported", m._db_answers() is False)
+    finally:
+        m.health_svc.check_all, m._is_pg, m.get_db = keep
+
+
+def check_sync_address():
+    """Cloudflare's own api address (left in a failed tunnel's log) is not a system."""
+    from werkzeug.security import generate_password_hash
+    def setup(c):
+        c.execute("UPDATE users SET password_hash=? WHERE username='admin'", (generate_password_hash("Sync@12345"),))
+        c.commit()
+    db(setup)
+    r = app.test_client().post("/api/integrations/sync", json={
+        "username": "admin", "password": "Sync@12345",
+        "systems": {"itsm": "https://api.trycloudflare.com", "assets": "https://one-two-three.trycloudflare.com"}})
+    chk("sync: api address refused, real one kept", (r.get_json() or {}).get("updated") == ["assets"], r.get_json())
+
+
 def run():
     check_attachment_mime()
     check_spare_reserve()
     check_dismiss_owner()
     check_search_case()
     check_budget_fx()
+    check_health_page()
     check_open_redirect()
+    check_sync_address()   # last: it changes the test admin's password
     print("\n" + ("RESULT: ALL GREEN" if OK[0] else "RESULT: FAILURES ABOVE"))
     return OK[0]
 

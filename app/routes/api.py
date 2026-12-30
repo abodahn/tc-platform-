@@ -201,7 +201,7 @@ def integrations_sync():
             ep = _INTEGRATION_ENDPOINTS.get(key)
             # Only quick-tunnel URLs (what GO_ONLINE.ps1 makes); other hosts go
             # through Admin > Integrations, which needs a session and CSRF.
-            if not base or not ep or not re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", base):
+            if not base or not ep or not re.fullmatch(r"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com", base):
                 continue
             _port, hpath = ep
             health_url = base + "/" if hpath in ("", "/") else base + hpath

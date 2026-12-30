@@ -19,7 +19,7 @@ from flask import (Blueprint, render_template, request, redirect, url_for,
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from config import Config
-from app.db import get_db, log_audit, utcnow
+from app.db import _is_pg, get_db, log_audit, utcnow
 from app.auth import login_required, permission_required, current_user, user_can, price_blind
 from app.security import (has_permission, role_label, ROLES, validate_password,
                           user_has_permission, system_scope)
@@ -906,6 +906,18 @@ def service_worker():
     return resp
 
 
+def _db_answers():
+    """True when the database in use answers a query (PostgreSQL online, SQLite locally)."""
+    try:
+        conn = get_db()
+        try:
+            return conn.execute("SELECT 1 AS n").fetchone()["n"] == 1
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 — the health page must open to say it is down
+        return False
+
+
 @bp.route("/health")
 @permission_required("view_system_health")
 def health():
@@ -916,8 +928,8 @@ def health():
         "python": sys.version.split()[0],
         "platform": pyplatform.platform(),
         "env": Config.ENV,
-        "db_path": str(Config.DB_PATH),
-        "db_ok": Config.DB_PATH.exists(),
+        "db_path": "PostgreSQL" if _is_pg() else str(Config.DB_PATH),
+        "db_ok": _db_answers(),
         "backup_dir": str(Config.BACKUP_DIR),
         "backup_ok": Config.BACKUP_DIR.exists(),
     }
