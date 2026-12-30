@@ -465,6 +465,7 @@ def run():
               == (False, "offer_exists"))
         pl.submit_offer(o1, U("rd.rec"))
         check("recruiter cannot approve", pl.approve_offer(o1, {}, U("rd.rec")) == (False, "forbidden"))
+        check("an offer whose salary they cannot see is not theirs to return", pl.return_offer(o1, U("rd.fm"), "x") == (False, "forbidden"))
         check("salary required to approve", pl.approve_offer(o1, {}, U("rd.hrm")) == (False, "salary_required"))
         check("salary outside the band needs an exception", pl.approve_offer(
             o1, {"basic_salary": "9000", "band_min": "10000", "band_max": "15000"}, U("rd.hrm"))

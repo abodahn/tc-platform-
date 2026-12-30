@@ -44,13 +44,13 @@
       {% if o.status == 'draft' and mgr %}
       <form method="post" action="{{ act|replace('X', 'submit') }}">{{ m.csrf() }}
         <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.off.submit">Send for approval</button></form>
-      {% elif o.status == 'hr_review' and appr %}
+      {% elif o.status == 'hr_review' and appr and amt %}
       <form method="post" action="{{ act|replace('X', 'approve') }}">{{ m.csrf() }}
-        {% if amt %}<div class="hrm-form">
+        <div class="hrm-form">
           <div class="field"><label for="a_bs" data-i18n="hrm.rec.off.basic">Basic salary</label><input id="a_bs" name="basic_salary" inputmode="decimal" value="{{ o.basic_salary or '' }}"></div>
           <div class="field"><label for="a_al" data-i18n="hrm.rec.off.allowances">Allowances</label><input id="a_al" name="allowances" inputmode="decimal" value="{{ o.allowances or '' }}"></div>
           <div class="field"><label for="a_bmin" data-i18n="hrm.rec.off.band_min">Grade band from</label><input id="a_bmin" name="band_min" inputmode="decimal" value="{{ o.band_min or '' }}"></div>
-          <div class="field"><label for="a_bmax" data-i18n="hrm.rec.off.band_max">Grade band to</label><input id="a_bmax" name="band_max" inputmode="decimal" value="{{ o.band_max or '' }}"></div></div>{% endif %}
+          <div class="field"><label for="a_bmax" data-i18n="hrm.rec.off.band_max">Grade band to</label><input id="a_bmax" name="band_max" inputmode="decimal" value="{{ o.band_max or '' }}"></div></div>
         <div class="field"><label for="a_exc" data-i18n="hrm.rec.off.exception">Band exception</label>
           <input id="a_exc" name="exception_reason" maxlength="1000" data-i18n-ph="hrm.rec.off.exception_ph" placeholder="Required when the salary is outside the band"></div>
         <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.wf.approve">Approve</button></form>

@@ -1104,7 +1104,7 @@ def _undo_suspension(conn, c, user):
         B.to_perm(conn, "hrm_payroll_approve", f"hrm:er:{c['id']}:suspend_back:{month}",
                   "Payroll adjustment to check" if amount else "Suspension days to pay back",
                   f"Adjustment for {target} waiting for a checker" if amount else f"{c['ref']}: {len(ds)} day(s) of {month}",
-                  "/hr/payroll/adjustments", exclude=_subject_accounts(conn, emp))
+                  "/hr/payroll/adjustments", exclude=_subject_accounts(conn, emp), also="hrm_pay_amounts_view")
         S.audit(conn, user, "hrm_er_suspension_back", f"{c['ref']}: {', '.join(ds)} taken as absence in {month} -> "
                 + (f"adjustment for {target}, waiting for payroll" if amount else "payroll told, no amount"))
 

@@ -12,7 +12,7 @@
 <div class="hre">
 <div class="page-head"><div>
   <div class="eyebrow"><span data-i18n="hrm.perf.rv.eyebrow">Appraisal</span> · {{ rv.cycle_ref }} · {{ rv.cycle_name }}</div>
-  <h1>{{ rv.employee_name }} <span class="muted" style="font-size:.6em">{{ rv.employee_code }}</span></h1>
+  <h1>{{ m.nm(rv) }} <span class="muted" style="font-size:.6em">{{ rv.employee_code }}</span></h1>
   <div class="sub">{{ m.st(rv.status) }} · <span data-i18n="hrm.perf.f.manager">Manager</span>: {{ rv.manager_name or '—' }} · {{ rv.period_from or '—' }} → {{ rv.period_to or '—' }}</div>
 </div>{% if rv.scores %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.sheet', rid=rv.id) }}" data-i18n="hrm.perf.sheet.open">The form, as on paper</a>{% endif %}</div>
 
@@ -130,6 +130,22 @@
 </div>
 {% endif %}
 
+{# ------------------------------------------------- every appraisal that was sent #}
+{% if rv.versions %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.ver.title">Saved versions of this appraisal</h3></div>
+  <div class="panel-pad">
+    {% for v in rv.versions|reverse %}
+    <div class="hre-row"><span class="t"><span data-i18n="hrm.perf.ver.n">Version</span> <bdi>{{ v.no }}</bdi> · <span data-i18n="hrm.perf.ver.by">Marks given by</span>: <b><bdi>{{ v.by_name or '—' }}</bdi></b>{% if v.no == rv.now_no %} <span class="tag hre-ok" data-i18n="hrm.perf.ver.now">Current</span>{% endif %}<small>{{ v.created_at|lt }}</small></span>
+      <b><bdi>{{ v.pct ~ '%' if v.pct else '—' }}</bdi></b>
+      <span class="hre-acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.sheet', rid=rv.id, v=v.no) }}" data-i18n="hrm.perf.ver.open">Open or download</a>
+      {% if t_cal and v.no != rv.now_no %}<form method="post" action="{{ act|replace('__', 'version') }}" data-once>{{ m.csrf() }}<input type="hidden" name="no" value="{{ v.no }}"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.ver.use">Go back to this one</button></form>{% endif %}</span></div>
+    {% endfor %}
+    {% if t_cal and rv.versions|length > 1 %}<p class="muted" style="font-size:13px" data-i18n="hrm.perf.ver.use_hint">Going back makes that version the current one, in the name of who gave it. The other stays saved.</p>{% endif %}
+  </div>
+</div>
+{% endif %}
+
 {# ------------------------------------------- the supervisor's own manager, the factory manager #}
 {% if up %}
 <form method="post" action="{{ act|replace('__', 'confirm') }}" class="panel hre-sec" data-once>{{ m.csrf() }}<input type="hidden" name="task" value="{{ mine[up].id }}">
@@ -139,6 +155,7 @@
     {% if up == 'manager_confirm' %}<p class="muted" style="font-size:13px" data-i18n="hrm.perf.up.sign_hint">Your name and signature go on the manager's line of the form, then HR reviews it.</p>
     {% else %}<p class="muted" style="font-size:13px" data-i18n="hrm.perf.fm.go_hint">After you approve, the HR manager signs it. Send back returns it to HR's review.</p>{% endif %}
     <div class="hre-acts"><button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.perf.{{ 'fm' if up == 'fm_approval' else 'up' }}.go">Confirm</button>
+      {% if up == 'manager_confirm' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.amend', rid=rv.id) }}" data-i18n="hrm.perf.up.edit">Change the marks</a>{% endif %}
       <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.perf.rv.send_back">Send back</button></div>
   </div>
 </form>
@@ -146,7 +163,7 @@
 
 {# --------------------------------------------------------- calibration #}
 {% if t_cal %}
-<form method="post" action="{{ act|replace('__', 'calibrate') }}" class="panel hre-sec">{{ m.csrf() }}
+<form method="post" action="{{ act|replace('__', 'calibrate') }}" class="panel hre-sec">{{ m.csrf() }}<input type="hidden" name="version" value="{{ rv.version_no or '' }}">
   <div class="panel-head"><h3 data-i18n="hrm.perf.step.calibration">Calibration</h3></div>
   <div class="panel-pad">
     <div class="field"><label data-i18n="hrm.perf.f.final">Final rating</label>{{ m.rating('final_rating', rv.scale, rv.final_rating, 'hrm.perf.f.final') }}</div>

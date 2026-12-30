@@ -279,7 +279,7 @@ _HRA_ITEMS = [
     ("hrm_changes", "hrm.core.nav.changes", "trend", "hrm_changes.changes", ("hrm_changes_view", "hrm_changes_manage", "hrm_changes_approve"), "nav.b_workforce"),
     ("hrm_exits", "hrm.core.nav.exits", "logout", "hrm_exit.exits", ("hrm_exit_view", "hrm_exit_manage"), "nav.b_workforce"),
     ("hrm_import", "hrm.core.nav.import", "boxes", "hrm_core.import_page", _HRA_EDIT, "nav.b_setup"),
-    ("hrm_confirm", "hrm.core.nav.confirm", "check", "hrm_core.confirmations", "hrm_pay_amounts_view", "nav.b_setup"),
+    ("hrm_confirm", "hrm.core.nav.confirm", "check", "hrm_core.confirmations", ("hrm_pay_amounts_view", "hrm_changes_approve"), "nav.b_setup"),
     ("hrm_links", "hrm.core.nav.links", "user", "hrm_core.links", "hrm_core_manage", "nav.b_setup"),
     ("hrm_readiness", "hrm.core.nav.readiness", "check", "hrm_core.readiness", ("hrm_core_manage", "hrm_admin_manage"), "nav.b_setup"),
     ("hrm_rules", "hrm.core.nav.rules", "settings", "hrm_core.rules", "hrm_core_manage", "nav.b_setup"),

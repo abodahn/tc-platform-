@@ -97,7 +97,7 @@ def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason
                         (evidence or "").strip()[:200] or None, user["username"], utcnow())).lastrowid
     bell.to_perm(conn, "hrm_payroll_approve", f"hrm:pay:adj:{aid}", "Payroll adjustment to check",
                  f"Adjustment for {target} waiting for a checker", "/hr/payroll/adjustments",
-                 exclude=(user["username"],))
+                 exclude=(user["username"],), also="hrm_pay_amounts_view")
     return aid, None
 
 

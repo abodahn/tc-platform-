@@ -31,7 +31,7 @@
       <th data-i18n="hrm.perf.f.final">Final rating</th><th data-i18n="hrm.perf.f.status">Status</th><th data-i18n="hrm.perf.f.waiting">Waiting for you</th></tr></thead>
     <tbody>{% for r in rows %}
       <tr data-lv-board="{{ r.status }}|{{ r.status }}|hrm.perf.st.{{ r.status }}" data-lv-href="{{ url_for('hrm_perf.review', rid=r.id) }}">
-        <td data-lv-primary><a href="{{ url_for('hrm_perf.review', rid=r.id) }}">{{ r.employee_name }}</a> <span class="muted">{{ r.employee_code }}</span></td>
+        <td data-lv-primary><a href="{{ url_for('hrm_perf.review', rid=r.id) }}">{{ m.nm(r) }}</a> <span class="muted">{{ r.employee_code }}</span></td>
         <td>{{ r.cycle_name }}</td><td>{{ (r.final_rating ~ ' · ' ~ r.final_label) if r.final_rating and r.status in ('shared', 'appealed', 'completed') else '—' }}</td>
         <td>{{ m.st(r.status) }}</td>
         <td>{% if r.my_step == 'manager_review' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.rate', code=r.employee_code, rid=r.id) }}" data-i18n="hrm.perf.rate.go">Appraise</a>{% elif r.my_step %}<span class="tag hre-warn" data-i18n="hrm.perf.step.{{ r.my_step }}">{{ r.my_step }}</span>{% else %}—{% endif %}</td></tr>

@@ -15,7 +15,7 @@ HR lane E — performance pages under /hr:
   /hr/rate/<employee code>          what a card opens: the manager's rating form, made for a phone
 Every POST carries the CSRF token (app/csrf.py); every view re-checks access server-side.
 """
-from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, session, url_for
 
 from app.auth import current_user, login_required, permission_required
 from app.db import get_db
@@ -24,7 +24,7 @@ from app.hrm.perf import services as P
 
 bp = Blueprint("hrm_perf", __name__, url_prefix="/hr")
 PV, PM, PA = P.PV, P.PM, P.PA
-REVIEW_ACTIONS = ("goal", "self", "manager", "calibrate", "signoff", "ack", "refusal", "appeal", "appeal_decide",
+REVIEW_ACTIONS = ("version", "goal", "self", "manager", "calibrate", "signoff", "ack", "refusal", "appeal", "appeal_decide",
                   "cancel", "skip_self", "paper", "proxy", "confirm")
 
 
@@ -86,11 +86,12 @@ def cycle(cid):
             abort(404)
         pop = P.population(conn, c) if c["status"] == "draft" else []
         data = {"c": c, "pop_n": len(pop), "pop": pop[:50], "tpls": P.templates(conn, active_only=True),
-                "crit": P.criteria(conn, c["template_id"]) if c["template_id"] else [], **_org(conn)}
+                "crit": P.criteria(conn, c["template_id"]) if c["template_id"] else [], **_org(conn),
+                "facts": conn.execute("SELECT COUNT(*) AS n, MAX(at) AS at FROM hrm_appr_facts WHERE cycle_id=?", (cid,)).fetchone()}
     finally:
         conn.close()
     rows = P.reviews_list(user, {"cycle": cid}, limit=2000) if c["status"] != "draft" else []
-    return render_template("hrm/perf/cycle.html", rows=rows, active="hrm_perf", **data)
+    return render_template("hrm/perf/cycle.html", rows=rows, left=session.pop("facts_left", None), active="hrm_perf", **data)
 
 
 @bp.route("/perf/cycles/<int:cid>/<action>", methods=["POST"])
@@ -107,6 +108,10 @@ def cycle_action(cid, action):
         run = ok and 0 < left < request.form.get("left", 0, type=int) or None       # goes on by itself while it gets anywhere
     elif action == "add_missing":
         _done(P.add_missing(cid, user), "hrm.perf.msg.added")
+    elif action == "facts":
+        f = request.files.get("file")
+        ok, left = _done(P.load_facts(cid, f.filename if f else "", f.read() if f else b"", user), "hrm.perf.msg.facts")
+        session["facts_left"] = ok and left and [len(left), ", ".join(x[:20] for x in left[:60])]
     else:
         abort(404)
     return redirect(url_for("hrm_perf.cycle", cid=cid, run=run and 1))
@@ -329,7 +334,16 @@ def sheet(rid):
         conn.close()
     if not rv or not level:
         abort(404)
-    v = P.view_for(rv, level)
+    v, no = P.view_for(rv, level), request.args.get("v", type=int) if level != "self" else None
+    if no and no != rv["now_no"]:          # an earlier version, to read or to print
+        conn = get_db()
+        try:
+            v = P.as_version(conn, v, no)
+        finally:
+            conn.close()
+        if not v:
+            abort(404)
+        return render_template("hrm/perf/sheet.html", rv=v, level=level, old=True, sh=P.sheet(v, user), active="hrm_team_appraisals" if level == "manager" else "hrm_perf")
     # the line this reader may sign here and now, and what signing it does
     mine = {t["step_key"]: t["id"] for t in P.my_tasks_on(user, rv["wf_instance_id"])}
     turn = (("employee", "ack") if level == "self" and rv["status"] == "shared" and not rv["ack_kind"] else
@@ -337,6 +351,31 @@ def sheet(rid):
             ("hr", "signoff") if level == "hr" and "hr_signoff" in mine else (None, None))
     return render_template("hrm/perf/sheet.html", rv=v, level=level, sh=dict(P.sheet(v, user), turn=turn, task=mine.get("manager_confirm")), appeal_days=P.appeal_days(),
                            active={"self": "hrm_me_reviews", "manager": "hrm_team_appraisals"}.get(level, "hrm_perf"))
+
+
+@bp.route("/perf/appraisals/<int:rid>/edit", methods=["GET", "POST"])
+@login_required
+def amend(rid):
+    """The manager above changes the marks they were asked to confirm, on the same form."""
+    user, f, res = _u(), request.form, None
+    if request.method == "POST":
+        res = P.amend(rid, f, user) if f.get("sign") else (False, "hrm.perf.err.save")      # nothing is kept here
+        _done(res, "hrm.perf.msg.submitted")
+        if res[0]:
+            return redirect(url_for("hrm_perf.confirm", step=P.CONFIRMS[0]))
+    conn = get_db()
+    try:
+        rv, level = P._load_for(conn, rid, user)
+    finally:
+        conn.close()
+    task = level and P._task(user, rv, P.CONFIRMS[0])
+    if res:                 # refused: the form again, or, when it was decided meanwhile, where the message can be read
+        return redirect(url_for("hrm_perf.amend", rid=rid) if task else url_for("hrm.approvals"))
+    if not level:
+        abort(404)
+    if not task:
+        return redirect(url_for("hrm_perf.review", rid=rid))
+    return render_template("hrm/perf/rate.html", state="rate", rv=rv, task=task["id"], sh=dict(P.sheet(rv, user), hand="manager"), active="hrm_team_appraisals")
 
 
 @bp.route("/perf/appraisals/<int:rid>/<action>", methods=["POST"])
@@ -352,6 +391,7 @@ def review_action(rid, action):
            "manager": lambda: P.manager_submit(rid, f, user, submit),
            "calibrate": lambda: P.calibrate(rid, f, user, dec),
            "confirm": lambda: P.confirm(rid, user, dec, f.get("reason"), f.get("task")),
+           "version": lambda: P.use_version(rid, f.get("no", type=int), user),
            "signoff": lambda: P.signoff(rid, user, dec, f.get("reason")),
            "ack": lambda: P.acknowledge(rid, {"kind": "acknowledged", "comment": f.get("comment")}, user),
            "paper": lambda: P.sign_for(user, "signed_on_paper", [rid]),

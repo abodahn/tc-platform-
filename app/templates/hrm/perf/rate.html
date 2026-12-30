@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% import "hrm/perf/_m.html" as m with context %}
 {% import "hrm/perf/_sheet.html" as p with context %}
-{#- What a worker's QR card opens: the factory's paper form (_sheet.html) with big 1-5 buttons, made for one hand on a phone. -#}
+{#- What a worker's QR card opens: the factory's paper form (_sheet.html) with big 1-5 buttons, made for one hand on a phone.
+    task = the manager above opened it to change the marks they were asked to confirm. -#}
 {% block title %}Performance appraisal{% endblock %}
 {% block head %}{{ m.style() }}{% if state == 'rate' %}{{ p.style(True) }}{% endif %}
 <style>
@@ -17,20 +18,21 @@
 <div class="hre rt">
 <div class="page-head"><div>
   <div class="eyebrow"><span data-i18n="hrm.perf.rate.title">Performance appraisal</span>{% if rv %} · {{ rv.cycle_name }}{% endif %}</div>
-  <h1>{% if rv %}<bdi>{{ rv.employee_name }}</bdi> <span class="muted" style="font-size:.6em"><bdi>{{ rv.employee_code }}</bdi></span>{% else %}<span data-i18n="hrm.perf.rate.title">Performance appraisal</span>{% endif %}</h1>
+  <h1>{% if rv %}{{ m.nm(rv) }} <span class="muted" style="font-size:.6em"><bdi>{{ rv.employee_code }}</bdi></span>{% else %}<span data-i18n="hrm.perf.rate.title">Performance appraisal</span>{% endif %}</h1>
   {% if rv and state != 'rate' %}<div class="sub"><bdi>{{ rv.department or '' }}</bdi></div>{% endif %}
 </div></div>
 
 {% if state == 'rate' %}
 {% if rv.returned %}<p class="hre-note">{{ m.back_from(rv) }} <span style="white-space:pre-wrap">{{ rv.returned|ut }}</span></p>{% endif %}
-<form method="post" id="rt" class="sh-wrap" data-once>{{ m.csrf() }}<input type="hidden" name="rid" value="{{ rv.id }}"><input type="hidden" name="seen" value="{{ rv.updated_at or '' }}">
+<form method="post" id="rt" class="sh-wrap" data-once>{{ m.csrf() }}<input type="hidden" name="rid" value="{{ rv.id }}"><input type="hidden" name="seen" value="{{ rv.updated_at or '' }}">{% if task %}<input type="hidden" name="task" value="{{ task }}">{% endif %}
   {% for c in rv.needs_course_list %}<input type="hidden" name="needs_course_ids" value="{{ c }}">{% endfor %}
   {{ p.sheet(rv, sh, True) }}
-  <p class="muted sh-no" style="font-size:13px;margin:12px 0 0" data-i18n="hrm.perf.rate.locked">Once sent, only your manager or HR can return it to you for a change.</p>
+  {% if task %}<p class="muted sh-no" style="font-size:13px;margin:12px 0 0" data-i18n="hrm.perf.up.edit_note">The supervisor's appraisal stays saved as it is. Yours is saved beside it in your name, and goes on to HR.</p>
+  {% else %}<p class="muted sh-no" style="font-size:13px;margin:12px 0 0" data-i18n="hrm.perf.rate.locked">Once sent, only your manager or HR can return it to you for a change.</p>{% endif %}
   {#- the draft button is first: Enter presses the first one, and a sent form cannot be taken back #}
   <div class="hre-acts rt-send sh-no"><b><span data-i18n="hrm.perf.rate.marked">Marked</span> <bdi id="rtN" aria-live="polite"></bdi></b>
-    <button class="btn btn-ghost" name="op" value="save" formnovalidate data-i18n="hrm.perf.save_draft">Save draft</button>
-    <button class="btn btn-primary" data-i18n="hrm.perf.rate.submit">Send the appraisal</button></div>
+    {% if task %}<button class="btn btn-primary" data-i18n="hrm.perf.up.edit_go">Save my changes and confirm</button>{% else %}<button class="btn btn-ghost" name="op" value="save" formnovalidate data-i18n="hrm.perf.save_draft">Save draft</button>
+    <button class="btn btn-primary" data-i18n="hrm.perf.rate.submit">Send the appraisal</button>{% endif %}</div>
 </form>
 {{ p.totals() }}
 {% else %}
@@ -46,7 +48,7 @@
 {% if left %}
 <div class="panel hre-sec"><div class="panel-head"><h3><span data-i18n="hrm.perf.rate.left">Still to appraise</span> · <bdi>{{ '{:,}'.format(n_left) }}</bdi></h3></div>
   <div class="panel-pad"><p class="muted" style="font-size:13.5px" data-i18n="hrm.perf.rate.next">Scan the next card, or pick a name:</p>
-    {% for r in left %}<a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:48px" href="{{ url_for('hrm_perf.rate', code=r.employee_code, rid=r.id) }}"><span class="t"><bdi>{{ r.employee_name }}</bdi></span><bdi class="muted">{{ r.employee_code }}</bdi></a>{% endfor %}
+    {% for r in left %}<a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:48px" href="{{ url_for('hrm_perf.rate', code=r.employee_code, rid=r.id) }}"><span class="t">{{ m.nm(r) }}</span><bdi class="muted">{{ r.employee_code }}</bdi></a>{% endfor %}
   </div></div>
 {% elif state == 'done' %}<p class="hre-sec" data-i18n="hrm.perf.rate.all_done">Nobody else is waiting for your appraisal.</p>{% endif %}
 {% endif %}

@@ -2,16 +2,20 @@
 {% import "hrm/perf/_m.html" as m with context %}
 {% import "hrm/perf/_sheet.html" as p with context %}
 {#- One appraisal as the factory's paper form, to read or to print on one A4 page. -#}
-{% block title %}{{ rv.employee_name }} · {{ rv.cycle_name }}{% endblock %}
+{#- the title is the name the browser gives the saved file -#}
+{% block title %}{{ rv.employee_code }} {{ (m.lang == 'ar' and rv.name_ar) or rv.employee_name }} · {{ rv.cycle_name }}{% if rv.versions and rv.now_no %} · v{{ rv.now_no }}{% endif %}{% endblock %}
 {% set back_parent = url_for('hrm_perf.my_review' if level == 'self' else 'hrm_perf.review', rid=rv.id) %}
 {% block head %}{{ m.style() }}{{ p.style() }}{% endblock %}
 {% block content %}
 <div class="hre">
 <div class="page-head sh-no"><div>
   <div class="eyebrow"><span data-i18n="hrm.perf.rv.eyebrow">Appraisal</span> · {{ rv.cycle_ref }} · {{ rv.cycle_name }}</div>
-  <h1><bdi>{{ rv.employee_name }}</bdi></h1>
-  <div class="sub">{{ m.st(rv.status) }}</div></div>
-  <button class="btn btn-primary btn-sm" onclick="print()" data-i18n="hrm.perf.sheet.print">Print the form</button></div>
+  <h1>{{ m.nm(rv) }}</h1>
+  <div class="sub">{% if old %}<span data-i18n="hrm.perf.ver.old">An earlier version, not the current one</span>{% else %}{{ m.st(rv.status) }}{% endif %}
+    {%- for v in rv.versions if v.no == rv.now_no %} · <span data-i18n="hrm.perf.ver.n">Version</span> <bdi>{{ v.no }}</bdi> · <span data-i18n="hrm.perf.ver.by">Marks given by</span>: <b><bdi>{{ v.by_name or '—' }}</bdi></b>{% endfor %}</div>
+  <div class="sub" data-i18n="hrm.perf.sheet.print_hint">To keep it as a file, choose “Save as PDF” in the window that opens.</div></div>
+  <div class="hre-acts">{% if sh.turn and sh.turn[1] == 'confirm' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.amend', rid=rv.id) }}" data-i18n="hrm.perf.up.edit">Change the marks</a>{% endif %}
+  <button class="btn btn-primary btn-sm" onclick="print()" data-i18n="hrm.perf.sheet.print">Download or print</button></div></div>
 {#- the button on the reader's own line of the form, when it is their turn to sign #}
 {% macro turn() %}<form method="post" class="sh-no" data-once action="{{ url_for('hrm_perf.review_action', rid=rv.id, action=sh.turn[1]) }}">{{ m.csrf() }}<input type="hidden" name="page" value="sheet"><input type="hidden" name="task" value="{{ sh.task or '' }}"><input type="hidden" name="decision" value="approve">
   <button>{{ p.say(sh, 'sign_here') }}</button>

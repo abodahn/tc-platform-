@@ -44,7 +44,16 @@
     <dt data-i18n="hrm.perf.f.scale">Rating scale</dt><dd>{% for s in c.scale %}{{ m.scale_label(c.scale, s.v) }}{{ ' · ' if not loop.last }}{% endfor %}</dd>
     {% if c.launched_at %}<dt data-i18n="hrm.perf.f.launched">Launched</dt><dd>{{ c.launched_at|lt }} · {{ c.launched_by }}</dd>{% endif %}
     {% if c.closed_at %}<dt data-i18n="hrm.perf.f.closed">Closed</dt><dd>{{ c.closed_at|lt }} · {{ c.closed_by }}</dd>{% endif %}
-  </dl></div>
+    <dt data-i18n="hrm.perf.cycle.boxes">Warnings, absence, penalties and leave</dt>
+      <dd>{% if facts.n %}<b>{{ facts.n }}</b> <span data-i18n="hrm.perf.cycle.boxes_n">people, from HR's file</span> · {{ facts.at|lt }}{% else %}<span data-i18n="hrm.perf.cycle.boxes_none">From the system's records: no file yet</span>{% endif %}</dd>
+  </dl>
+  {% if left %}<p class="hre-note" role="alert"><span data-i18n="hrm.perf.cycle.boxes_left">Not taken from the file (no such code here, a cell that is not a number, or two rows that disagree):</span> <b>{{ left[0] }}</b> · <bdi>{{ left[1] }}{{ '…' if left[0] > 60 }}</bdi></p>{% endif %}
+  {% if can('hrm_perf_manage') and c.status in ('draft', 'open') %}
+  <form method="post" enctype="multipart/form-data" data-once action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='facts') }}">{{ m.csrf() }}
+    <div class="field"><label for="f_boxes" data-i18n="hrm.perf.cycle.boxes_file">HR's file for these boxes (Excel): the code and the four titles as the form prints them</label>
+      <input id="f_boxes" type="file" name="file" accept=".xlsx,.csv" required></div>
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.cycle.boxes_send">Put them on the forms</button></form>
+  {% endif %}</div>
 </div>
 
 {% if c.status == 'draft' %}

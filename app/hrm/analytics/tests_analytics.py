@@ -320,7 +320,7 @@ def run():
         check("unknown report 404", cli.get("/hr/reports/nope").status_code == 404)
         login("an.fm")
         body = cli.get("/hr/exec").get_data(as_text=True)
-        check("factory manager sees the executive summary", "hrm.an.k.headcount" in body and "hrm.an.k.net" in body)
+        check("factory manager sees the executive summary, without pay", "hrm.an.k.headcount" in body and "hrm.an.k.net" not in body)
         login("an.emp")
         check("employee refused reports", cli.get("/hr/reports").status_code in (302, 403))
         check("employee refused analytics", cli.get("/hr/analytics").status_code in (302, 403))

@@ -155,6 +155,112 @@ def run():
         got = P.signoff(rid["W-2"], U("c.hrm"), "approve")
         check("then HR reviews and the HR manager signs", st("W-2") == ["shared"], (got, st("W-2")))
 
+        # ---- the manager above changes the marks: both appraisals stay saved ------------------------
+        vs = lambda code: [(v["no"], v["by_name"], v["pct"]) for v in rv(code)["versions"]]
+        marks = lambda code: [s["manager_rating"] for s in rv(code)["scores"]]
+        edit = lambda un, code, mark=2, **f: client(un).post(f"/hr/perf/appraisals/{rid[code]}/edit", data={**{f"c_{c}": str(mark) for c in crit}, "_csrf": "tok", "sign": "1", "facts": "1",
+                                                                                                         "task": str(task(code)["id"]), "manager_comment": "Seen on the line", **f})
+        check("each sending is a version of its own, in the rater's name", vs("W-1") == [(1, "Name c.s1", "80"), (2, "Name c.s1", "60"), (3, "Name c.s1", "80")], vs("W-1"))
+        page = top.get(f"/hr/perf/appraisals/{rid['W-6']}/edit").get_data(as_text=True)
+        check("the form opens for the manager above with the supervisor's marks in it, and for nobody else", len(re.findall(r'<input type="radio"[^>]*value="4"[^>]* checked', page)) == len(crit) and 'name="op" value="save"' not in page and 'name="task"' in page
+              and all(client(u).get(f"/hr/perf/appraisals/{rid['W-6']}/edit").status_code == 404 for u in ("c.s1", "c.boss", "c.new"))
+              and client("c.od").get(f"/hr/perf/appraisals/{rid['W-6']}/edit").status_code == 302)
+        for un in ("c.s2", "c.s1", "c.boss", "c.od", "c.hrm"):
+            edit(un, "W-6")
+        edit("c.top", "W-6", task="1")
+        edit("c.top", "W-6", sign="")
+        edit("c.top", "W-6", **{f"c_{crit[0]}": ""})
+        check("nobody else, no old page, no signature missing, no mark left out: nothing is changed or saved", marks("W-6") == [4] * len(crit) and len(vs("W-6")) == 1 and st("W-6") == ["manager_confirm"]
+              and rv("W-6")["manager_comment"] is None, (marks("W-6"), vs("W-6"), st("W-6")))
+        r = edit("c.top", "W-6")
+        who6 = {x[0]: x[1] for x in P.sheet(rv("W-6"), U("c.od"))["signs"]}
+        check("changed: the new marks are the current ones, signed by that manager and not by the supervisor, and go on to HR", marks("W-6") == [2] * len(crit) and rv("W-6")["score"] == "2.00" and rv("W-6")["manager_user_id"] == uid["c.top"]
+              and st("W-6") == ["calibration"] and r.location.endswith("/hr/team/confirm") and who6["supervisor"] is None and who6["manager"] == "Name c.top", (marks("W-6"), st("W-6"), r.location, who6))
+        check("the supervisor's own appraisal is saved beside them", vs("W-6") == [(1, "Name c.s2", "80"), (2, "Name c.top", "40")], vs("W-6"))
+        od, link = client("c.od"), f"/hr/perf/appraisals/{rid['W-6']}"
+        page, first = od.get(link).get_data(as_text=True), od.get(link + "/sheet?v=1").get_data(as_text=True)
+        check("HR sees who gave which, and opens the first one as it was: its marks, its signature, nobody's confirmation", "Name c.s2" in page and "Name c.top" in page and page.count(f'{link}/version"') == 1
+              and "80%" in first and "40%" not in first and "Name c.s2" in first and "Name c.top" not in first and "Seen on the line" not in first and "hrm.perf.ver.old" in first)
+        check("the supervisor sees it too but cannot go back to it; no such version, no page", "/sheet?v=1" in client("c.s2").get(link).get_data(as_text=True)
+              and f'{link}/version"' not in client("c.s2").get(link).get_data(as_text=True) and od.get(link + "/sheet?v=9").status_code == 404)
+        back = lambda un, code, no: client(un).post(f"/hr/perf/appraisals/{rid[code]}/version", data={"_csrf": "tok", "no": str(no)})
+        for un, no in (("c.s2", 1), ("c.top", 1), ("c.hrm", 1), ("c.od", 2), ("c.od", 9)):
+            back(un, "W-6", no)
+        check("only HR's review goes back, and only to another version", marks("W-6") == [2] * len(crit))
+        sql("UPDATE hrm_appr_reviews SET final_rating=2, calibrated_by=?, calibrated_at='x' WHERE id=?", uid["c.od"], rid["W-6"])
+        back("c.od", "W-6", 1)
+        now, who6 = rv("W-6"), {x[0]: x[1] for x in P.sheet(rv("W-6"), U("c.od"))["signs"]}
+        check("back to the supervisor's: marks, score and name are theirs again, HR's rating is asked for anew, the manager's signature is not on it", marks("W-6") == [4] * len(crit) and now["score"] == "4.00"
+              and now["manager_user_id"] == uid["c.s2"] and now["manager_comment"] is None and now["final_rating"] is None and who6["supervisor"] == "Name c.s2" and who6["manager"] is None, (marks("W-6"), who6))
+        check("... and both are still saved", vs("W-6") == [(1, "Name c.s2", "80"), (2, "Name c.top", "40")] and now["now_no"] == 1)
+        back("c.od", "W-6", 2)
+        who6 = {x[0]: x[1] for x in P.sheet(rv("W-6"), U("c.od"))["signs"]}
+        check("and forward again, with the manager's signature", marks("W-6") == [2] * len(crit) and rv("W-6")["manager_comment"] == "Seen on the line" and who6["manager"] == "Name c.top", who6)
+        got = P.calibrate(rid["W-6"], {"calibration_note": "ok", "final_rating": "4", "version": "1"}, U("c.od"), "approve")
+        check("a rating typed for one version is not stored on another", got == (False, "hrm.perf.err.changed") and rv("W-6")["final_rating"] is None and 'name="version" value="2"' in od.get(link).get_data(as_text=True), got)
+        r = edit("c.top", "W-6", task="1")
+        check("an edit sent after the step was closed is told so", r.location.endswith("/hr/approvals"), r.location)
+        P.calibrate(rid["W-6"], {"calibration_note": "again"}, U("c.od"), "reject")
+        rate("c.s2", "W-6", 3)
+        edit("c.top", "W-6", 3, manager_comment="")
+        check("sent without a change: a confirmation of the supervisor's, not a version of the manager's", st("W-6") == ["calibration"] and vs("W-6")[2:] == [(3, "Name c.s2", "60")]
+              and rv("W-6")["manager_user_id"] == uid["c.s2"] and dict((x[0], x[1]) for x in P.sheet(rv("W-6"), U("c.od"))["signs"])["manager"] == "Name c.top", vs("W-6"))
+        P.calibrate(rid["W-6"], {"calibration_note": "again"}, U("c.od"), "reject")
+        client("c.s2").post("/hr/rate/W-6", data=dict({f"c_{c}": "4" for c in crit}, _csrf="tok", sign="1", facts="1", rid=str(rid["W-6"])))
+        sql("UPDATE hrm_appr_reviews SET facts_json='{\"absent\": \"3\"}' WHERE id=?", rid["W-6"])      # typed before the boxes were locked
+        had = sql("INSERT INTO hrm_att_month_totals (employee_id, period, absent_days) VALUES (?,?,'5')", emp["W-6"], rv("W-6")["launched_at"][:7])
+        edit("c.top", "W-6", 4, manager_comment="")
+        check("what the supervisor typed in a box stays, also when a record came after they sent it: nothing changed, no new version", len(vs("W-6")) == 4 and st("W-6") == ["calibration"]
+              and json.loads(rv("W-6")["facts_json"]) == {"absent": "3"} and dict(P.sheet(rv("W-6"), U("c.od"))["facts"])["absent"] == [("absent", "5", "3")], (vs("W-6"), rv("W-6")["facts_json"]))
+        sql("DELETE FROM hrm_att_month_totals WHERE id=?", had)
+        P.calibrate(rid["W-6"], {"calibration_note": "again"}, U("c.od"), "reject")
+        client("c.s2").post("/hr/rate/W-6", data=dict({f"c_{c}": "1" for c in crit}, _csrf="tok", op="save", facts="1", rid=str(rid["W-6"])))
+        sql("UPDATE hrm_appr_reviews SET status='cancelled' WHERE id=?", rid["W-6"])
+        total = lambda url: (page := od.get(link + url).get_data(as_text=True), re.findall(r">\s*(\d+%)\s*<", page.split("</style>")[-1])[-1], "· v4" in page)[1:]
+        got = total("/sheet?v=4"), total("/sheet")
+        check("withdrawn while it was a draft: the draft is no version, and the one that was sent opens as it was", rv("W-6")["now_no"] is None and got == (("80%", True), ("20%", False)), got)
+        sql("UPDATE hrm_appr_reviews SET status='manager_review' WHERE id=?", rid["W-6"])
+        rate("c.s2", "W-6")
+        sql("DELETE FROM hrm_appr_versions WHERE review_id=?", rid["W-6"])
+        sql("UPDATE hrm_appr_reviews SET version_no=NULL WHERE id=?", rid["W-6"])
+        edit("c.top", "W-6", 5)
+        check("one sent before versions were kept: the supervisor's is saved first", vs("W-6") == [(1, "Name c.s2", "80"), (2, "Name c.top", "100")], vs("W-6"))
+        P.calibrate(rid["W-6"], {"calibration_note": "again"}, U("c.od"), "reject")
+        rate("c.s2", "W-6")
+        sql("DELETE FROM hrm_appr_versions WHERE review_id=?", rid["W-6"])
+        sql("UPDATE hrm_appr_reviews SET version_no=NULL WHERE id=?", rid["W-6"])
+        act("c.top", "W-6", "confirm", decision="reject", reason="Lower")
+        rate("c.s2", "W-6", 3)
+        check("... also when it is sent back: the first sending is not lost", vs("W-6") == [(1, "Name c.s2", "80"), (2, "Name c.s2", "60")], vs("W-6"))
+        edit("c.top", "W-6", 5)
+        check("the worker sees none of the earlier ones", not P.view_for(rv("W-6"), "self")["versions"])
+
+        # the person's details in Arabic, and as the file has them
+        get = lambda un, url, lang: (sql("UPDATE users SET lang_pref=? WHERE id=?", lang, uid[un]), client(un).get(url).get_data(as_text=True))[1]
+        whose = lambda page: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", re.search(r'<dl class="sh-who">.*?</dl>', page, re.S)[0]))
+        before = whose(get("c.od", link + "/sheet", "ar"))
+        job = sql("INSERT INTO hrm_jobs (name_en, name_ar, active) VALUES ('Operator','عامل ماكينة',1)")
+        sql("UPDATE prob_employees SET name_ar='رضا محمد', job_id=?, designation='Operator' WHERE id=?", job, emp["W-6"])
+        page = get("c.od", link + "/sheet", "ar")
+        check("the form writes name, department and job in Arabic and as the file has them; one language when the file has one", "Demo W-6" in before and "رضا" not in before
+              and all(x in whose(page) for x in ("رضا محمد · Demo W-6", "خط · Demo", "عامل ماكينة · Operator")) and "<title>W-6 رضا محمد" in page
+              and "<title>W-6 Demo W-6" in get("c.od", link + "/sheet", "tr"), (before, whose(page)))
+        check("the supervisor's list has the Arabic name for a reader of Arabic", 'data-loc-ar="رضا محمد"' in client("c.s2").get("/hr/team/appraisals").get_data(as_text=True))
+        sql("UPDATE users SET lang_pref=NULL WHERE id=?", uid["c.od"])
+
+        # goals of the review are part of a version, whatever became of them since
+        sql("INSERT INTO hrm_appr_goals (review_id, title, weight, manager_rating, created_at) VALUES (?,'Goal A','100',4,'x')", rid["W-5"])
+        conn = get_db()
+        P._keep(conn, rid["W-5"])
+        conn.execute("DELETE FROM hrm_appr_goals WHERE review_id=?", (rid["W-5"],))
+        P._keep(conn, rid["W-5"])
+        conn.commit()
+        conn.close()
+        back("c.od", "W-5", len(vs("W-5")) - 1)
+        check("a goal removed after a version comes back with it", [(g["title"], g["manager_rating"]) for g in rv("W-5")["goals"]] == [("Goal A", 4)], (rv("W-5")["goals"], st("W-5"), vs("W-5")))
+        P.calibrate(rid["W-6"], {"calibration_note": "again"}, U("c.od"), "reject")
+        rate("c.s2", "W-6")
+
         # ---- people move ------------------------------------------------------------------------
         sql("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", emp["NEW"], emp["S-2"])
         check("the supervisor gets another manager: that one confirms now, and the list of the one before is empty", groups("c.top") == {} and groups("c.new") == {"S-2": ["W-6"]}

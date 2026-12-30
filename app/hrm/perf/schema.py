@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS hrm_appr_reviews (
     self_comment TEXT, self_submitted_at TEXT,
     manager_comment TEXT, manager_submitted_at TEXT, manager_user_id INTEGER,
     improve TEXT,                            -- the QR card's "what needs to improve": may be about conduct, never a training need
-    facts_json TEXT,                         -- the form's four boxes as the rater typed them, where nothing is on record
+    facts_json TEXT,                         -- set = sent with the Sign button; in it, boxes a rater typed while that was allowed
     training_needs TEXT, needs_course_ids TEXT,
     score TEXT, goal_score TEXT, criteria_score TEXT,      -- Decimal text, from the manager ratings
     final_rating INTEGER, calibration_note TEXT, calibrated_by INTEGER, calibrated_at TEXT,
@@ -61,7 +61,8 @@ CREATE TABLE IF NOT EXISTS hrm_appr_reviews (
     appeal_status TEXT, appeal_grounds TEXT, appeal_at TEXT,
     appeal_outcome TEXT, appeal_decided_by INTEGER, appeal_decided_at TEXT,
     wf_instance_id INTEGER, completed_at TEXT, created_at TEXT, updated_at TEXT,
-    cancel_reason TEXT, cancelled_by INTEGER, cancelled_at TEXT
+    cancel_reason TEXT, cancelled_by INTEGER, cancelled_at TEXT,
+    version_no INTEGER                       -- which hrm_appr_versions row the marks are (NULL: sent before versions were kept)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_aprv_cycle_emp ON hrm_appr_reviews(cycle_id, employee_id);
 CREATE INDEX IF NOT EXISTS ix_hrm_aprv_emp ON hrm_appr_reviews(employee_id);
@@ -78,6 +79,25 @@ CREATE TABLE IF NOT EXISTS hrm_appr_goals (
     created_by TEXT, created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_hrm_apgl_rev ON hrm_appr_goals(review_id);
+
+-- the marks as they were each time somebody sent them: the supervisor's, then those of the manager above who changed them. Never edited.
+CREATE TABLE IF NOT EXISTS hrm_appr_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    review_id INTEGER NOT NULL, no INTEGER NOT NULL,
+    user_id INTEGER, created_at TEXT,        -- who gave them, and when
+    confirmed_by INTEGER, confirmed_at TEXT, -- the manager above who confirmed these very marks
+    pct TEXT, data TEXT NOT NULL             -- the total in %; perf.services._marks() as JSON
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_apvr_no ON hrm_appr_versions(review_id, no);
+
+-- the form's four boxes from HR's own file, one row a person: what the form shows in place of the system's records
+CREATE TABLE IF NOT EXISTS hrm_appr_facts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cycle_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+    data TEXT NOT NULL,                      -- {"warnings": "1", "absent": "3", "penalties": "0", "leave": "7"}
+    at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_apfa ON hrm_appr_facts(cycle_id, employee_id);
 
 CREATE TABLE IF NOT EXISTS hrm_appr_scores (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -234,17 +254,22 @@ _FORMS = [("perf.worker_template", None, _WORKER_TEMPLATE, _WORKER_CRITERIA, 6),
 
 _ADDED_COLUMNS = [("hrm_appr_reviews", "cancel_reason", "TEXT"), ("hrm_appr_reviews", "cancelled_by", "INTEGER"),
                   ("hrm_appr_reviews", "cancelled_at", "TEXT"), ("hrm_appr_reviews", "improve", "TEXT"),
-                  ("hrm_appr_reviews", "facts_json", "TEXT"),
+                  ("hrm_appr_reviews", "facts_json", "TEXT"), ("hrm_appr_reviews", "version_no", "INTEGER"),
                   ("hrm_appr_criteria", "description_ar", "TEXT"),
                   ("hrm_appr_criteria", "description_tr", "TEXT"), ("hrm_appr_criteria", "part", "TEXT"),
                   ("hrm_appr_templates", "scale_json", "TEXT"), ("hrm_appr_templates", "paper", "TEXT")]
 
 
 def upgrade_open(conn):
-    """An appraisal already open keeps the steps it started with: it gets today's (the manager above confirms, the factory
-    manager approves). At every start, and on every pass of the scheduler: a start may find the rows locked by the old server."""
+    """Columns added since this database was made; and an appraisal already open keeps the steps it started with: it gets today's
+    (the manager above confirms, the factory manager approves). At every start, and on every pass of the scheduler: a start may
+    find the tables locked by the old server or a backup."""
     from app.hrm.processes import PROCESSES
-    from app.hrm.schema import _try
+    from app.hrm.schema import _columns, _try
+    have = {t: _columns(conn, t) or set() for t, _c, _y in _ADDED_COLUMNS}
+    for table, col, typ in _ADDED_COLUMNS:
+        if have[table] and col not in have[table]:
+            _try(conn, f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     now_ = PROCESSES["p7a_appraisal"]
     _try(conn, "UPDATE hrm_wf_instances SET definition_json=?, version=? WHERE process_key='p7a_appraisal' AND status='open' AND version<?",
          (json.dumps(now_), now_["version"], now_["version"]))
@@ -254,11 +279,7 @@ def create_and_seed(conn):
     from app.db import utcnow
     conn.executescript(SCHEMA)
     conn.commit()
-    from app.hrm.schema import _columns, _try
-    have = {t: _columns(conn, t) or set() for t, _c, _y in _ADDED_COLUMNS}
-    for table, col, typ in _ADDED_COLUMNS:   # additive: DBs created before these columns existed
-        if have[table] and col not in have[table]:
-            _try(conn, f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    from app.hrm.schema import _try
     upgrade_open(conn)
     # days to appeal after the acknowledgement: empty until HR decides = only while the cycle is open
     _try(conn, "INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)",

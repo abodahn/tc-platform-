@@ -103,6 +103,8 @@ def _run(app):
     cid, err = AD.propose(U("m.hrm"), "p24_fm_threshold_pct", "33", now, "demo")
     check("threshold: a change does not take effect by HR alone", err is None and wf._settings().get("p24_fm_threshold_pct") == before)
     check("threshold: payroll cannot confirm it", CF.decide_threshold(cid, True, U("m.pay")) == "hrm.core.err.forbidden")
+    w_fm = CF.waiting(U("m.fm"))
+    check("threshold: it is all the factory manager sees on the page, who sees no pay", w_fm["threshold"] and w_fm["n"] == 1 and not (w_fm["bank"] or w_fm["salary"] or w_fm["imports"]), w_fm)
     client("m.fm").post(f"/hr/confirmations/threshold/{cid}", data={"_csrf": "tok", "decision": "confirm"})
     check("threshold: the factory manager's yes makes it live", wf._settings()["p24_fm_threshold_pct"] == "33")
 
