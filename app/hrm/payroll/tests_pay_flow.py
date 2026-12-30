@@ -201,6 +201,9 @@ def flow(app, check):
         check("undecided items stop the submission", step("pf.maker").get("error") == "hrm.pay.err.pending_items")
         html = client("pf.maker").get(f"/hr/payroll/runs/{rid}").get_data(as_text=True)
         check("the run page lists them with a move button", all(f"/{x}/move" in html for x in (w1, w2, w3)) and 'id="waiting"' in html)
+        got = [client("pf.ceo").post(f"/hr/payroll/{url}/move", data={"_csrf": "tok"}).status_code for url in (f"adjustments/{w1}", f"inputs/{w3}")]
+        mine = {u: {x["key"] for x in runs.work_items(U(u))} & {"hrm.pay.mw.adjustments", "hrm.pay.mw.batches"} for u in ("pf.ceo", "pf.pmgr")}
+        check("money they cannot see is not theirs to move, nor on their list", got == [403, 403] and not mine["pf.ceo"] and len(mine["pf.pmgr"]) == 2, (got, mine))
         for url in (f"adjustments/{w1}", f"penalties/{w2}", f"inputs/{w3}"):
             client("pf.maker").post(f"/hr/payroll/{url}/move", data={"_csrf": "tok", "run": rid})
         check("moved to the next month, still undecided", not ledgers.waiting(c, P) and len(ledgers.waiting(c, NXT)) == 3

@@ -475,7 +475,7 @@ def employee_bank(emp_id):
 
 @bp.route("/confirmations")
 @login_required
-@permission_required(CF.PAY)
+@permission_required(CF.PAY, "hrm_changes_approve")        # the raise limit is confirmed by people who see no pay
 def confirmations():
     """Everything that waits for a second person: payment accounts, agreed salaries, pay imports, the raise limit."""
     user = current_user()
@@ -506,7 +506,7 @@ def confirm_salary(emp_id):
 
 @bp.route("/confirmations/threshold/<int:cid>", methods=["POST"])
 @login_required
-@permission_required(CF.PAY)
+@permission_required(CF.PAY, "hrm_changes_approve")
 def confirm_threshold(cid):
     ok = request.form.get("decision") == "confirm"
     _done(CF.decide_threshold(cid, ok, current_user()), "hrm.core.cf.done" if ok else "hrm.core.cf.rejected")

@@ -756,7 +756,7 @@ def submit_offer(oid, user):
         if not n:
             return False, "bad_state"
         _oevent(conn, oid, "submitted", None, user)
-        c.bell(conn, [u["username"] for u in c.users_with_perm(conn, c.RA) if u["id"] != user["id"]],
+        c.bell(conn, [u["username"] for u in c.users_with_perm(conn, c.RA) if u["id"] != user["id"] and c.can(u, c.AMOUNTS)],
                "Offer waiting for approval", f"OFR-{oid:05d}", f"/hr/recruit/offers/{oid}", ext_key=f"hrm:rec:ofr:{oid}:v")
         conn.commit()
     finally:
@@ -782,7 +782,7 @@ def _bell_offer(conn, o, user, title):
 def approve_offer(oid, form, user):
     """HR approval: never the drafter (segregation of duties); the salary must be
     set; a salary outside the grade band needs a written exception."""
-    if not c.can(user, c.RA):
+    if not c.can(user, c.RA) or not c.can(user, c.AMOUNTS):          # nobody approves a salary they cannot see
         return False, "forbidden"
     conn = get_db()
     try:
@@ -793,7 +793,7 @@ def approve_offer(oid, form, user):
             return False, "bad_state"
         if o["created_by_user_id"] == user["id"]:
             return False, "self_approval"
-        if c.can(user, c.AMOUNTS) and any(form.get(k) for k in ("basic_salary", "allowances", "band_min", "band_max")):
+        if any(form.get(k) for k in ("basic_salary", "allowances", "band_min", "band_max")):
             try:
                 pay = _pay(form, user, o)
             except ValueError as e:
@@ -818,7 +818,7 @@ def approve_offer(oid, form, user):
 
 
 def return_offer(oid, user, reason):
-    if not c.can(user, c.RA):
+    if not c.can(user, c.RA) or not c.can(user, c.AMOUNTS):
         return False, "forbidden"
     if not c.text(reason):
         return False, "reason_required"

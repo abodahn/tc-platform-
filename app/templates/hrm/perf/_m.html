@@ -48,6 +48,9 @@
 
 {% macro csrf() %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endmacro %}
 
+{#- a person's name for the reader: in Arabic for one who reads Arabic, when the file has it -#}
+{% macro nm(r) %}<bdi{% if r.name_ar %} data-loc-en="{{ r.employee_name }}" data-loc-ar="{{ r.name_ar }}" data-loc-tr="{{ r.employee_name }}"{% endif %}>{{ r.employee_name or '' }}</bdi>{% endmacro %}
+
 {#- a status value as a tag; ns = perf | learn -#}
 {% macro st(v, ns='perf') -%}
 <span class="tag" data-i18n="hrm.{{ ns }}.st.{{ v or 'none' }}">{{ (v or '—')|replace('_', ' ') }}</span>
@@ -59,8 +62,8 @@
 <form method="post" class="panel-pad" data-once{% if action %} action="{{ action }}"{% endif %}>{{ csrf() }}<input type="hidden" name="signed" value="1">
   <p class="muted" style="font-size:13px">{% if hr %}<span data-i18n="hrm.perf.sign.paper_hint">Only people whose printed form you have, with their signature on it.</span>{% else %}<span data-i18n="hrm.perf.sign.hint">They have no account to sign with. Show each of them their appraisal first, and do not sign for anybody who does not agree.</span>{% endif %}</p>
   {% if many %}<label class="hre-chk"><input type="checkbox"{{ ' checked' if not hr }} onclick="var on=this.checked;this.closest('form').querySelectorAll('[name=rid]').forEach(function(x){x.checked=on})"> <b data-i18n="hrm.perf.sign.all">The whole list</b></label>
-  <div onchange="this.previousElementSibling.querySelector('input').checked=!this.querySelector('[name=rid]:not(:checked)')" style="max-height:320px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:0 16px;border-block:1px solid var(--line-2);margin-bottom:10px">{% for r in rows %}<label class="hre-chk"><input type="checkbox" name="rid" value="{{ r.id }}"{{ ' checked' if not hr }}> <span><bdi>{{ r.employee_name }}</bdi> <bdi class="muted">{{ r.employee_code }}</bdi>{% if cycles %} <bdi class="muted">{{ r.cycle_name }}</bdi>{% endif %}</span></label>{% endfor %}</div>
-  {% else %}<input type="hidden" name="rid" value="{{ rows[0].id }}"><p><bdi>{{ rows[0].employee_name }}</bdi> <bdi class="muted">{{ rows[0].employee_code }}</bdi></p>{% endif %}
+  <div onchange="this.previousElementSibling.querySelector('input').checked=!this.querySelector('[name=rid]:not(:checked)')" style="max-height:320px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:0 16px;border-block:1px solid var(--line-2);margin-bottom:10px">{% for r in rows %}<label class="hre-chk"><input type="checkbox" name="rid" value="{{ r.id }}"{{ ' checked' if not hr }}> <span>{{ nm(r) }} <bdi class="muted">{{ r.employee_code }}</bdi>{% if cycles %} <bdi class="muted">{{ r.cycle_name }}</bdi>{% endif %}</span></label>{% endfor %}</div>
+  {% else %}<input type="hidden" name="rid" value="{{ rows[0].id }}"><p>{{ nm(rows[0]) }} <bdi class="muted">{{ rows[0].employee_code }}</bdi></p>{% endif %}
   {% if not hr %}<label class="hre-chk"><input type="checkbox" name="agreed" value="1" required> <span data-i18n="hrm.perf.sign.agree">Everyone I am signing for has seen their appraisal and asked me to sign.</span></label>{% endif %}
   <button class="btn btn-primary btn-sm" style="margin-top:10px">{% if hr %}<span data-i18n="hrm.perf.sign.paper_go">Record the paper signature</span>{% else %}<span data-i18n="hrm.perf.sign.go">Sign for them</span>{% endif %}</button>
 </form></div>

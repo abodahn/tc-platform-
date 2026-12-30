@@ -422,6 +422,8 @@ def run():
             r = cl["ct.hrm"].get(path)
             check(f"render (HR manager): {path}", r.status_code == 200, r.status_code)
         r = cl["ct.fm"].get(f"/hr/comp/cycles/{cid3}")
+        used = f"{C.cycle_detail(U('ct.hrm'), cid3)['summary']['use_pct']}%".encode()
+        check("masking: the share of the budget used is an amount too (two people's % give their pay)", used != b"None%" and used not in r.data and used in cl["ct.hrm"].get(f"/hr/comp/cycles/{cid3}").data, used)
         check("render (FM): the cycle with the FM step", r.status_code == 200)
         r = cl["ct.mgr"].get("/hr/comp/cycles")
         check("render (manager): cycles list holds the cycles with reports", r.status_code == 200

@@ -5,9 +5,13 @@
 Throw-away SQLite DB; made-up people only.
 """
 import html
+import io
 import json
 import re
+import zipfile
 from decimal import Decimal
+
+import openpyxl
 
 from app.hrm.perf.tests_perf import FAIL, _app, check
 from app.hrm.time.ledger import REVERSE
@@ -261,21 +265,52 @@ def run():
         lists = [re.findall(r"<option>([^<]*)</option>", x.split("</select>")[0]) for x in bare.split("<select ")[1:] if "data-to=" in x.split(">")[0]]
         check("strengths and what to improve: 12 plain choices each, in the form's two languages, and a box to write in", [len(x) for x in lists] == [12, 12]
               and lists[0][5] == "التعاون مع الزملاء · İş arkadaşlarıyla iş birliği" and bare.count('placeholder="أو اكتب هنا · veya buraya yazın"') == 2, lists)
-        boxes = lambda page: re.findall(r'name="f_([a-z_]+)"', page)
-        check("a box can be filled only where the system has no record", (boxes(bare), boxes(get("q.m1", "W-2")[1])) == (list(P.FACTS), []), (boxes(bare), boxes(get("q.m1", "W-2")[1])))
-        m1.post(url["W 1/A"], data=form(5, rid=str(rid["W 1/A"]), op="save", f_warnings="2", f_absent="  ", f_leave_annual="<b>5", f_other="9"))
-        sql("INSERT INTO hrm_att_month_totals (employee_id, period, absent_days) VALUES (?,'2026-05','4')", emp["W 1/A"])
-        got = {f: (rec, typed) for _k, v in P.sheet(rv("W 1/A"), U("q.m1"))["facts"] for f, rec, typed in v}
+        # the four boxes are nobody's to type in: the system's records, or HR's file for the cycle
+        boxes = lambda code="W 1/A": {f: typed or rec for _k, v in P.sheet(rv(code), U("q.m1"))["facts"] for f, rec, typed in v}
+        m1.post(url["W 1/A"], data=form(5, rid=str(rid["W 1/A"]), op="save", f_warnings="2", f_absent="0"))
+        check("the boxes are locked: no field on the page, and what is sent for one is not kept", 'name="f_' not in bare and rv("W 1/A")["facts_json"] == "{}" and set(boxes().values()) == {"—"}, boxes())
+        sql("UPDATE hrm_appr_reviews SET facts_json=? WHERE id=?", '{"warnings": "2", "absent": "<b>5", "penalties": "8"}', rid["W 1/A"])
+        m1.post(url["W 1/A"], data=form(5, rid=str(rid["W 1/A"]), op="save"))
         page = get("q.m1", "W 1/A")[1]
-        check("what was typed is kept, as text; the record, once there is one, takes the box", got["warnings"] == ("—", "2") and got["absent"] == ("4", None)
-              and "f_absent" not in page and set(json.loads(rv("W 1/A")["facts_json"])) == {"warnings", "leave_annual"}, got)
-        m1.post(url["W 1/A"], data=form(5, rid=str(rid["W 1/A"]), op="save", f_warnings="2", f_absent="0", f_leave_annual="<b>5"))
-        check("... also when it came while the form was open: what is typed for that box is not kept", "absent" not in json.loads(rv("W 1/A")["facts_json"]), rv("W 1/A")["facts_json"])
-        sql("DELETE FROM hrm_att_month_totals WHERE employee_id=?", emp["W 1/A"])
-        m1.post(url["W 1/A"], data=form(5, rid=str(rid["W 1/A"]), op="save", f_warnings="2", f_leave_annual="<b>5"))
-        check("... shown as it was typed, never as a tag", 'value="&lt;b&gt;5"' in get("q.m1", "W 1/A")[1])
-        m1.post(url["W 1/A"], data=form(5, rid=str(rid["W 1/A"]), op="save", facts=""))
-        check("a page without the boxes does not empty them", json.loads(rv("W 1/A")["facts_json"])["warnings"] == "2")
+        check("what a rater typed before they were locked stays, as text, while nothing is on record", (boxes()["warnings"], boxes()["absent"]) == ("2", "<b>5") and "<bdi>&lt;b&gt;5</bdi>" in page, boxes())
+        TITLES = ["Code", "Name", "انذارات\xa0 ", "غياب بدون اذن", "جزاءات", "اجازات سنويه / اجازات بالخصم"]
+
+        def facts_file(rows, heads=TITLES, un="q.od", far=False):
+            """HR's sheet sent on the cycle's page -> (what the next page says, codes left out)."""
+            wb = openpyxl.Workbook()
+            wb.active.append(heads)
+            for r in rows:
+                wb.active.append(r)
+            if far:
+                wb.active.cell(2, 16000).font = openpyxl.styles.Font(bold=True)
+            b = io.BytesIO()
+            wb.save(b)
+            r = client(un).post(f"/hr/perf/cycles/{cid}/facts", data={"_csrf": "tok", "file": (io.BytesIO(b.getvalue()), "boxes.xlsx")}, content_type="multipart/form-data", follow_redirects=True)
+            page = r.get_data(as_text=True)
+            return r.status_code, re.findall(r'"(hrm\.perf\.(?:msg|err)\.[a-z_]+)"', page.split("TC_FLASH")[1].split("</script>")[0]), re.findall(r'boxes_left.*?<bdi>([^<]*)</bdi>', page)
+        got = facts_file([["W 1/A", "x", 1, 3, 0, 7], ["W-2", "x", 0, 0, 2, 12.5000000001], ["NOBODY", "x", 1, 1, 1, 1], ["W-3", "x", "many", 1, 1, 1],
+                          ["W-4", "x", 1, 1, 1, 1], ["W-4", "x", 0, 0, 0, 0], [None] * 6], far=True)
+        check("HR's own file, as it is: on the forms, and the rows it could not take are named", got == (200, ["hrm.perf.msg.facts"], ["NOBODY, W-3, W-4"]) and "leave_annual" in boxes("W-4")
+              and boxes() == {"warnings": "1", "absent": "3", "penalties": "0", "leave": "7"} and boxes("W-2") == {"warnings": "0", "absent": "0", "penalties": "2", "leave": "12.5"}, (got, boxes(), boxes("W-2")))
+        page = get("q.m1", "W 1/A")[1]
+        check("... in the supervisor's form as four plain numbers, over what was typed or recorded", re.findall(r"<bdi>([^<]*)</bdi>", page.split('class="sh-facts"')[1].split("</dl>")[0]) == ["1", "3", "0", "7"])
+        sql("UPDATE hrm_appr_reviews SET signed_at='2026-12-30' WHERE id=?", rid["W-2"])
+        got = facts_file([["W 1/A", "x", 1, 4, None, 7], ["W-2", "x", 9, 9, 9, 9]])
+        sql("UPDATE hrm_appr_reviews SET signed_at=NULL WHERE id=?", rid["W-2"])
+        check("sent again: the newest numbers, an empty cell is a dash whatever was typed, and a form HR signed keeps its own", boxes() == {"warnings": "1", "absent": "4", "penalties": "—", "leave": "7"} and boxes("W-2")["warnings"] == "0", (boxes(), boxes("W-2")))
+        check("a file without one of the titles, or with one twice, a file that is no file, a supervisor: refused, nothing changed", facts_file([["W 1/A", "x", 5, 5, 5]], TITLES[:5])[1] == ["hrm.perf.err.facts_columns"]
+              and all(facts_file([["W 1/A", "x", 5, 5, 5, 5, "W-2"]], TITLES + [x])[1] == ["hrm.perf.err.facts_columns"] for x in ("Code", "كود الموظف"))
+              and P.load_facts(cid, "x.xlsx", b"no", U("q.od")) == (False, "hrm.perf.err.facts_file") and P.load_facts(cid, "x.xlsx", b"no", U("q.m1")) == (False, "hrm.perf.err.forbidden") and boxes()["absent"] == "4")
+        sql("UPDATE users SET scope_department='Elsewhere' WHERE username='q.od'")
+        check("HR limited to another department cannot change these people's numbers; a file nobody was taken from says so", facts_file([["W 1/A", "x", 5, 5, 5, 5]])[1] == ["hrm.perf.err.facts_none"] and boxes()["absent"] == "4")
+        sql("UPDATE users SET scope_department=NULL WHERE username='q.od'")
+        b, cut = io.BytesIO(), io.BytesIO()
+        openpyxl.Workbook().save(b)
+        with zipfile.ZipFile(b) as z, zipfile.ZipFile(cut, "w") as y:
+            for n in z.namelist():
+                y.writestr(n, z.read(n)[:-60] if n.endswith("sheet1.xml") else z.read(n))
+        check("a damaged workbook is refused, not an error page", P.load_facts(cid, "x.xlsx", cut.getvalue(), U("q.od")) == (False, "hrm.perf.err.facts_file"))
+        sql("DELETE FROM hrm_appr_facts")
         sql("UPDATE hrm_appr_scores SET manager_rating=NULL WHERE review_id=?", rid["W 1/A"])
         sql("UPDATE hrm_appr_reviews SET score=NULL, manager_user_id=NULL WHERE id=?", rid["W 1/A"])
         r = m1.post("/hr/rate/W-2", data=form(*[4] * 11, rid=str(rid["W-2"]), manager_comment="Kept", sign=""), follow_redirects=True)

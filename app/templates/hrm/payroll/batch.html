@@ -22,11 +22,11 @@
   <div class="panel-pad"><span data-i18n="hrm.pay.in.checksum">Checksum</span>: <span class="pay-mono">{{ b.checksum }}</span></div>
   {% if b.checked_by %}<div class="panel-pad"><span data-i18n="hrm.pay.in.checked">Checked by</span> {{ b.checked_by }} {{ b.checked_at|lt }} {% if b.reason %}— {{ b.reason|ut }}{% endif %}</div>{% endif %}
 </div>
-{% if b.status in ('staged', 'approved') and (can('hrm_payroll_manage') or can('hrm_payroll_approve')) %}
+{% if b.status in ('staged', 'approved') and show_amounts and (can('hrm_payroll_manage') or can('hrm_payroll_approve')) %}
 <form method="post" action="{{ url_for('hrm_pay.waiting_move', batch_id=b.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <button class="btn btn-ghost btn-sm" data-i18n="hrm.pay.run.move_next">Move to next month</button></form>
 {% endif %}
-{% if can('hrm_payroll_approve') and b.status in ('staged', 'failed', 'approved') %}
+{% if can('hrm_payroll_approve') and show_amounts and b.status in ('staged', 'failed', 'approved') %}
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.pay.in.decide">Checker decision</h3></div>
   <div class="panel-pad">

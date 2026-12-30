@@ -216,10 +216,12 @@ def threshold_waiting(conn):
 # ---- the page --------------------------------------------------------------------------------
 def waiting(user, lang="en"):
     """Everything that waits for a second person and that this user may decide or at least see."""
-    if not user_has_permission(user, PAY):
-        return {"bank": [], "salary": [], "imports": [], "threshold": None, "n": 0}
     conn = get_db()
     try:
+        thr = threshold_waiting(conn) if may_decide_threshold(user) or user_has_permission(user, "hrm_core_manage") else None
+        n = 1 if thr and may_decide_threshold(user) and thr["requested_by"] != (user or {}).get("username") else 0
+        if not user_has_permission(user, PAY):          # the limit is a percent, nobody's pay
+            return {"bank": [], "salary": [], "imports": [], "threshold": thr, "n": n}
         sql, args = S.dept_scope_sql(user, "e")
         me, who = S.my_employee_id(user, conn), user.get("username")
         rows = [r for r in conn.execute(
@@ -242,9 +244,7 @@ def waiting(user, lang="en"):
         imports = [dict(r) for r in conn.execute(
             "SELECT * FROM hrm_import_batches WHERE status IN ('staged','applying') AND (with_salary=1 OR with_bank=1) AND "
             "created_by<>? ORDER BY id DESC LIMIT 20", (who,)).fetchall()]
-        thr = threshold_waiting(conn) if may_decide_threshold(user) or user_has_permission(user, "hrm_core_manage") else None
-        n = sum(1 for b in bank if not b["mine"]) + len(salary) + len(imports) \
-            + (1 if thr and may_decide_threshold(user) and thr["requested_by"] != who else 0)
+        n += sum(1 for b in bank if not b["mine"]) + len(salary) + len(imports)
         return {"bank": bank, "salary": salary, "imports": imports, "threshold": thr, "n": n}
     finally:
         conn.close()

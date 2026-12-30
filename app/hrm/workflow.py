@@ -841,12 +841,13 @@ def _flag(v):
     return v.strip().lower() in ("1", "true", "on", "yes") if isinstance(v, str) else bool(v)
 
 
-def act(task_id, user, decision, reason=None, data=None, rung=None):
+def act(task_id, user, decision, reason=None, data=None, rung=None, before=None):
     """Returns {"ok": True, "instance": state} or {"ok": False, "error": code}.
     Error codes: not_found, closed, not_assignee, self_approval,
     reject_not_allowed, reason_required, bad_decision.
     `data` may only set the step's own `sets` flags; anything else is ignored. rung = the user ids already
-    rung about the list this one is decided with: they are not rung again, anybody new is and joins the set."""
+    rung about the list this one is decided with: they are not rung again, anybody new is and joins the set.
+    before(conn) = what the decision itself writes, once it is known to be theirs: kept or undone together with it."""
     from .processes import PROCESSES
     decision = {"done": "approve"}.get(decision, decision)
     if decision not in ("approve", "reject"):
@@ -904,6 +905,8 @@ def act(task_id, user, decision, reason=None, data=None, rung=None):
         if not (cur.rowcount or 0):
             conn.rollback()
             return {"ok": False, "error": "closed"}       # someone else got there first
+        if before:
+            before(conn)
         # --- lane C: per-process side effects in the same transaction (payroll) ---
         hook = PRE_HOOKS.get(inst["process_key"])
         if hook:

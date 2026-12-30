@@ -24,8 +24,9 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 20000
 
 
-def read_upload(filename, data):
-    """[{header: value}] from a .csv or .xlsx upload, or raises ValueError(code)."""
+def read_upload(filename, data, titles=None):
+    """[{header: value}] from a .csv or .xlsx upload, or raises ValueError(code). titles = a list that receives the headers as the
+    sheet has them: a row keeps only the last of two columns with one header."""
     if not data:
         raise ValueError("empty_file")
     if len(data) > MAX_BYTES:
@@ -36,28 +37,33 @@ def read_upload(filename, data):
             text = data.decode("utf-8-sig")
         except UnicodeDecodeError:
             raise ValueError("bad_file")
-        rows = [dict(r) for r in csv.DictReader(io.StringIO(text))]
+        sheet = csv.DictReader(io.StringIO(text))
+        rows, heads = [dict(r) for r in sheet], sheet.fieldnames or []
     elif name.endswith(".xlsx"):
         import openpyxl
-        try:
-            wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        try:                                        # read_only: the sheet itself is read in the loop, so a damaged one fails there
+            ws = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True).worksheets[0]
+            heads = [str(h).strip() if h is not None else "" for h in next(ws.iter_rows(values_only=True), ())]
+            while heads and not heads[-1]:          # one stray format far to the right makes every row 16,000 cells wide
+                heads.pop()
+            rows = []
+            for row in ws.iter_rows(min_row=2, max_col=len(heads) or 1, values_only=True):
+                if all(c is None for c in row):
+                    continue
+                # a numeric cell arrives as float: str() keeps the value the sheet showed
+                rows.append({h: (None if c is None else str(c)) for h, c in zip(heads, row)})
+                if len(rows) > MAX_ROWS:
+                    break
         except Exception:
             raise ValueError("bad_file")
-        it = wb.worksheets[0].iter_rows(values_only=True)
-        try:
-            heads = [str(h).strip() if h is not None else "" for h in next(it)]
-        except StopIteration:
+        if not heads:
             raise ValueError("empty_file")
-        rows = []
-        for row in it:
-            if all(c is None for c in row):
-                continue
-            # a numeric cell arrives as float: str() keeps the value the sheet showed
-            rows.append({heads[i]: (None if row[i] is None else str(row[i])) for i in range(len(heads))})
     else:
         raise ValueError("bad_type")
     if len(rows) > MAX_ROWS:
         raise ValueError("file_too_big")
+    if titles is not None:
+        titles += heads
     return rows
 
 
@@ -139,7 +145,7 @@ def stage(conn, period, source, filename, raw_rows, declared_total, user):
     if status == "staged":
         bell.to_perm(conn, "hrm_payroll_approve", f"hrm:pay:batch:{bid}", "Payroll input batch to check",
                      f"{source} batch for {period} waiting for a checker", f"/hr/payroll/inputs/{bid}",
-                     exclude=(user["username"],))
+                     exclude=(user["username"],), also="hrm_pay_amounts_view")
     return bid, None
 
 

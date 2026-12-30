@@ -687,7 +687,7 @@ def lock(run_id, user):
                            o["amount"], f"not covered by the pay of {run['period']}", f"run {run_id}", "pending",
                            "system", now) for eid, o in owed])
             bell.to_perm(conn, "hrm_payroll_approve", f"hrm:pay:owed:{run_id}", "Payroll adjustment to check",
-                         f"Adjustment for {nxt} waiting for a checker", "/hr/payroll/adjustments")
+                         f"Adjustment for {nxt} waiting for a checker", "/hr/payroll/adjustments", also="hrm_pay_amounts_view")
         conn.commit()
     except Exception:
         conn.rollback()
@@ -1060,6 +1060,7 @@ def work_items(user):
     conn = get_db()
     try:
         if user_has_permission(user, "hrm_payroll_approve"):
+            sees = user_has_permission(user, "hrm_pay_amounts_view")       # nobody decides an amount they do not see
             for key, en, sql, url in (
                     ("hrm.pay.mw.batches", "Input batches to check",
                      "SELECT COUNT(*) AS n FROM hrm_pay_batches WHERE status='staged' AND created_by!=?",
@@ -1073,6 +1074,8 @@ def work_items(user):
                     ("hrm.pay.mw.rules", "Rule versions to activate",
                      "SELECT COUNT(*) AS n FROM hrm_pay_rules WHERE status='blocked' AND decided_at IS NULL "
                      "AND created_by NOT IN ('system', ?)", "/hr/payroll/rules")):
+                if not sees and key in ("hrm.pay.mw.batches", "hrm.pay.mw.adjustments"):
+                    continue
                 n = conn.execute(sql, (user["username"],)).fetchone()["n"]
                 if n:
                     out.append({"key": key, "en": en, "n": n, "url": url})

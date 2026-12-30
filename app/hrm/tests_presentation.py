@@ -49,7 +49,7 @@ def _app():
 
 # pages outside the sidebar on purpose (reached from their module's own pages)
 _OFF_NAV_ACTIVE = {"ppl_incentive"}
-_OFF_NAV_PATHS = {"/people/incentive"}
+_OFF_NAV_PATHS = {"/people/incentive", "/hr/team/confirm", "/hr/perf/factory-approval"}          # the last two: linked while something waits there
 _FILE = re.compile(r"\.(csv|pdf|xlsx|vcf|json|png|jpg)$")
 
 

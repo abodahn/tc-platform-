@@ -50,7 +50,8 @@ PIP_PROGRESS = ("on_track", "at_risk", "off_track")
 PIP_CHECKIN_DAYS = 14
 HUNDRED = Decimal("100")
 PARTS = ("work", "conduct")       # the two tables of HR's paper forms
-FACTS = ("warnings", "absent", "penalties", "leave_annual", "leave_deducted")       # its boxes above them
+FACTS = ("warnings", "absent", "penalties", "leave_annual", "leave_deducted")       # its boxes above them, from the system's records
+BOXES = FACTS[:3] + ("leave",)                                                      # and as HR's file has them
 Q2 = Decimal("0.01")
 # Default 5-point scale offered on a new cycle; HR edits the labels per cycle before launch.
 DEFAULT_SCALE = [
@@ -681,10 +682,11 @@ def cycle_close(cid, user, cancel=False):
 
 
 # ---- reviews: read ------------------------------------------------------------------
-_RV_SQL = ("SELECT r.*, e.employee_code, e.employee_name, e.department, e.dept_id, e.user_id AS emp_user_id, "
+_RV_SQL = ("SELECT r.*, e.employee_code, e.employee_name, e.name_ar, e.department, e.dept_id, e.user_id AS emp_user_id, "
            "c.name AS cycle_name, c.ref AS cycle_ref, c.status AS cycle_status, c.scale_json, c.self_due, "
            "c.manager_due, c.period_from, c.period_to, c.launched_at, c.template_id, c.self_review AS cycle_self_review, "
-           "t.goals_weight, m.employee_name AS manager_name, e.manager_employee_id AS boss_id, "
+           "t.goals_weight, m.employee_name AS manager_name, m.name_ar AS manager_ar, e.manager_employee_id AS boss_id, "
+           "(SELECT d.name_ar FROM hrm_departments d WHERE d.id=e.dept_id) AS dept_ar, "
            "(SELECT u.id FROM users u WHERE u.id=e.user_id AND u.is_active=1 AND u.hrm_link_verified=1) AS signer_uid "     # as wf._LINK
            "FROM hrm_appr_reviews r JOIN prob_employees e ON e.id=r.employee_id "
            "JOIN hrm_appr_cycles c ON c.id=r.cycle_id LEFT JOIN hrm_appr_templates t ON t.id=c.template_id "
@@ -741,6 +743,10 @@ def get_review(conn, rid, lang="en"):
         s["about_en"], s["description"] = s["description"], s.get(f"description_{lang}") or s["description"]
     rv["paper"] = any(s["part"] for s in rv["scores"])
     rv["returned"], rv["returned_by"] = _returned(conn, rv)
+    rv["versions"] = [dict(v) for v in conn.execute(
+        "SELECT v.no, v.pct, v.created_at, COALESCE(NULLIF(u.full_name,''), u.username) AS by_name FROM hrm_appr_versions v "
+        "LEFT JOIN users u ON u.id=v.user_id WHERE v.review_id=? ORDER BY v.no", (rid,))]
+    rv["now_no"] = None if rv["status"] in ("self_review", "manager_review", "cancelled") else rv["version_no"]        # a draft (withdrawn, maybe, while it was one) is no version
     rv["goal_weight_total"] = sum((_dec(g["weight"]) or Decimal("0")) for g in rv["goals"])
     rv["self_calc"] = compute(rv["goals"], rv["scores"], rv["goals_weight"], "self")
     rv["final_label"] = rating_label(rv, rv["final_rating"], lang)
@@ -767,7 +773,7 @@ def view_for(rv, level):
     if level != "hr" and rv["status"] == "calibration":         # between the signers and HR
         out["returned"] = None
     if level == "self":
-        out["calibration_note"] = None
+        out["calibration_note"], out["versions"] = None, []
         if not shared:
             for k in ("manager_comment", "score", "goal_score", "criteria_score", "final_rating", "final_label",
                       "training_needs", "improve", "returned"):
@@ -1024,9 +1030,72 @@ def _year_facts(conn, rv):
 
 
 def _boxes(conn, rv):
-    """The form's boxes as [(title, [(field, what is on record)])]; the last title holds two."""
+    """The form's boxes as [(title, [(field, what is on record)])]: from HR's file for this cycle, else the system's records, where
+    the last title holds two. Nobody types in them."""
+    row = conn.execute("SELECT data FROM hrm_appr_facts WHERE cycle_id=? AND employee_id=?", (rv["cycle_id"], rv["employee_id"])).fetchone() if rv["employee_id"] else None
+    if row:
+        got = json.loads(row["data"])
+        return [(k, [(k, got.get(k, "—"))]) for k in BOXES]
     facts = _year_facts(conn, rv) if rv["employee_id"] else [(k, "—") for k in FACTS[:3]] + [("leave", ("—", "—"))]
     return [(k, list(zip(FACTS[3:], x)) if k == "leave" else [(k, x)]) for k, x in facts]
+
+
+def load_facts(cid, filename, raw, user):
+    """HR's file for the boxes: a code column and the four titles the form prints, in any of its languages. It may be sent again: the
+    newest numbers win, except on a form the HR manager already signed. -> (True, codes left out: nobody here, a cell that is no number,
+    or two rows that disagree)."""
+    from app.approvals.guide import _dict
+    from app.hrm.payroll.inputs import read_upload
+    if not can(user, PM):
+        return False, "hrm.perf.err.forbidden"
+    heads = []
+    try:
+        rows = read_upload(filename, raw, heads)
+    except ValueError:
+        return False, "hrm.perf.err.facts_file"
+    plain = lambda s: " ".join(str(s or "").split()).casefold()
+    title = {"code": "code", "employee_code": "code"}
+    for lg in ("ar", "en", "tr"):
+        words = _dict(lg)
+        title.update({plain(words["hrm.perf.sheet." + ("code" if k == "code" else f"f_{k}")]): k for k in ("code", *BOXES)})
+    known = [h for h in heads if plain(h) in title]
+    cols = {title[plain(h)]: h for h in known}
+    if not len(known) == len(cols) == len(BOXES) + 1:           # one is missing, or there twice: whose numbers would they be?
+        return False, "hrm.perf.err.facts_columns"
+    conn = get_db()
+    try:
+        cy = conn.execute("SELECT status FROM hrm_appr_cycles WHERE id=?", (cid,)).fetchone()
+        if not cy or cy["status"] not in ("draft", "open"):
+            return False, "hrm.perf.err.not_open"
+        sql, args = S.dept_scope_sql(user, "e")
+        who = {r["employee_code"]: r["id"] for r in conn.execute(f"SELECT e.id, e.employee_code FROM prob_employees e WHERE COALESCE(e.is_deleted,0)=0 AND {sql}", args).fetchall()}
+        signed = {r["employee_id"] for r in conn.execute("SELECT employee_id FROM hrm_appr_reviews WHERE cycle_id=? AND signed_at IS NOT NULL", (cid,)).fetchall()}
+        got, left, both, now = {}, [], set(), utcnow()
+        for r in rows:
+            code = str(r[cols["code"]] or "").strip().removesuffix(".0")
+            cells = {k: str(r[cols[k]] or "").strip() for k in BOXES}
+            days = {k: _dec(v) for k, v in cells.items() if v}
+            if code not in who or any(d is None or not 0 <= d <= 366 for d in days.values()):
+                left += [code] if code else []
+            elif who[code] not in signed:
+                data = json.dumps({k: f"{d.quantize(Q2).normalize():f}" for k, d in days.items()})
+                if got.setdefault(who[code], data) != data:
+                    both.add(who[code])
+                    left.append(code)
+        for e in both:
+            del got[e]
+        if not got:
+            return False, "hrm.perf.err.facts_none"
+        bulk_insert(conn, "hrm_appr_facts", ("cycle_id", "employee_id", "data", "at"), [(cid, e, d, now) for e, d in got.items()],
+                    "ON CONFLICT (cycle_id, employee_id) DO UPDATE SET data=excluded.data, at=excluded.at")
+        S.audit(conn, user, "hrm_perf_cycle_facts", f"cycle {cid}: {len(got)} people, {len(left)} rows left out")
+        conn.commit()
+        return True, left
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def sheet(rv, user):
@@ -1041,24 +1110,38 @@ def sheet(rv, user):
         def ink(uid):
             """(name, signature picture) of a user; an account that saved none yet gets the platform's, written from the name.
             shortcut: today's picture, not a copy from the day of signing (5,000 copies a year); copy it if people start changing theirs."""
-            r = conn.execute("SELECT full_name, username, sig_png FROM users WHERE id=?", (uid,)).fetchone() if uid else None
-            return (r["full_name"] or r["username"], r["sig_png"] or generate_png(r["full_name"] or r["username"])) if r else (None, None)
+            r = conn.execute("SELECT u.full_name, u.username, u.sig_png, (SELECT MAX(e.name_ar) FROM prob_employees e WHERE e.user_id=u.id AND "
+                             "u.hrm_link_verified=1) AS name_ar FROM users u WHERE u.id=?", (uid,)).fetchone() if uid else None
+            return (r["name_ar"] or r["full_name"] or r["username"], r["sig_png"] or generate_png(r["full_name"] or r["username"])) if r else (None, None)
+        def two(ar, own):
+            """In Arabic, then as the file has it (the form's other language reads that); once when there is only one."""
+            return list(dict.fromkeys(x for x in (ar, own) if x))
+        in_ar = lambda table, i: (r := i and conn.execute(f"SELECT name_ar FROM {table} WHERE id=?", (i,)).fetchone()) and r["name_ar"]
+        whose = [("name", two(e["name_ar"], e["employee_name"])), ("code", two(None, e["employee_code"])),
+                 ("dept", two(in_ar("hrm_departments", e["dept_id"]), e["department"])), ("section", two(in_ar("hrm_sections", e["section_id"]), e["section"])),
+                 ("job", two(in_ar("hrm_jobs", e["job_id"]), e["designation"])), ("hired", two(None, e["hire_date"] or e["joining_date"]))]
         boxes = _boxes(conn, rv)
         sent, how = rv["status"] not in ("self_review", "manager_review", "cancelled"), rv["ack_kind"]
         (boss, pen), (by, its) = ink(sent and rv["manager_user_id"]), ink(rv["ack_recorded_by"])
-        up = conn.execute("SELECT acted_by, acted_at FROM hrm_wf_tasks WHERE instance_id=? AND step_key='manager_confirm' AND decision='approve' AND id>"
+        up = conn.execute("SELECT confirmed_by AS acted_by, confirmed_at AS acted_at FROM hrm_appr_versions WHERE review_id=? AND no=?",
+                          (rv["id"], rv["version_no"])).fetchone() if sent and rv.get("version_no") else \
+            conn.execute("SELECT acted_by, acted_at FROM hrm_wf_tasks WHERE instance_id=? AND step_key='manager_confirm' AND decision='approve' AND id>"
                           "(SELECT MAX(id) FROM hrm_wf_tasks WHERE instance_id=? AND step_key='manager_review')",       # of these marks, not of ones sent back since
                           (rv["wf_instance_id"],) * 2).fetchone() if sent and rv.get("wf_instance_id") else None
-        signs = [("supervisor", boss, rv["facts_json"] and pen, sent and rv["manager_submitted_at"]),       # no boxes: sent from a page without the Sign button
+        if up and up["acted_by"] == rv["manager_user_id"]:          # the manager above changed the marks: the supervisor never signed these
+            boss = pen = None
+        signs = [("supervisor", boss, rv["facts_json"] and pen, boss and rv["manager_submitted_at"]),       # no boxes: sent from a page without the Sign button
                  ("manager", *ink(up and up["acted_by"]), up and up["acted_at"]), ("hr", *ink(rv["signed_by"]), rv["signed_at"]),
-                 ("employee", how if how == "refused_to_sign" else how and e["employee_name"], how in ("acknowledged", "signed_by_proxy") and its, rv["ack_at"])]
+                 ("employee", how if how == "refused_to_sign" else how and (e["name_ar"] or e["employee_name"]), how in ("acknowledged", "signed_by_proxy") and its, rv["ack_at"])]
         me = ink(user["id"])          # who is about to sign
     finally:
         conn.close()
     (of_goals, of_criteria), text = _parts(rv), lambda d: f"{d.normalize():f}"
-    # each box as (field, record, typed). What the rater typed stays on the form they signed, whatever is recorded later; until then the record wins
+    # each box as (field, record, typed). HR's file (one number for leave) wins over all; else what a rater typed, while that was allowed,
+    # stays on the form they sent, whatever is recorded later
+    filed = len(boxes[-1][1]) == 1
     typed = json.loads(rv["facts_json"] or "{}")
-    facts = [(k, [(f, v, typed.get(f) if sent or v == "—" else None) for f, v in xs]) for k, xs in boxes]
+    facts = [(k, [(f, v, typed.get(f) if not filed and (sent or v == "—") else None) for f, v in xs]) for k, xs in boxes]
 
     def row(r, field, note_field, note, share):
         w = _dec(r["weight"]) or Decimal("0")
@@ -1085,8 +1168,7 @@ def sheet(rv, user):
     if staff:
         words = {lg: {**d, **{k.replace("_staff.", "."): v for k, v in d.items() if k.startswith("hrm.perf.sheet_staff.")}} for lg, d in words.items()}
     return {"lang": lang, "text": words, "staff": staff, "more": None if lang in langs else lang, "title": dict(title or {}),
-            "who": [("name", e["employee_name"]), ("code", e["employee_code"]), ("dept", e["department"]), ("section", e["section"]),
-                    ("job", e["designation"]), ("hired", e["hire_date"] or e["joining_date"])],
+            "who": whose,
             "facts": facts, "typed": any(x for _k, xs in facts for *_f, x in xs), "sections": sections, "signs": signs, "me": me, "today": utcnow(),
             "how": how if how in SIGNED_FOR else None, "by": by if how == "signed_by_proxy" else None, "pct": None if pct is None else text(pct)}
 
@@ -1216,11 +1298,87 @@ def _save_ratings(conn, rv, form, who):
             conn.execute("UPDATE hrm_appr_scores SET note=? WHERE id=?", (_txt(form.get(f"cn_{s['criterion_id']}"), 500), s["id"]))
 
 
-def _act(user, rv, step, decision, reason=None, rung=None):
+def _write_marks(conn, rv, form, by):
+    """The form of the one who rates: marks, notes, comment, the paper form's boxes, training needs, and the score they give."""
+    _save_ratings(conn, rv, form, "manager")
+    rv = get_review(conn, rv["id"])
+    g, c, overall = compute(rv["goals"], rv["scores"], rv["goals_weight"], "manager")
+    course_ids = ",".join(str(i) for i in _ids(form, "needs_course_ids"))
+    facts = rv["facts_json"] or ("{}" if form.get("facts") and rv["status"] != CONFIRMS[0] else None)        # their page has the Sign button
+    conn.execute("UPDATE hrm_appr_reviews SET manager_comment=?, improve=?, facts_json=?, training_needs=?, needs_course_ids=?, "
+                 "goal_score=?, criteria_score=?, score=?, manager_user_id=?, updated_at=? WHERE id=?",
+                 (_txt(form.get("manager_comment"), 4000), _txt(form.get("improve", rv["improve"]), 2000),      # each page
+                  facts,
+                  _txt(form.get("training_needs", rv["training_needs"]), 2000), course_ids,              # asks for one of them
+                  g and str(g), c and str(c), overall and str(overall), by, utcnow(), rv["id"]))
+
+
+# ---- every appraisal that was sent stays saved -----------------------------------------
+_MARKS = ("manager_comment", "improve", "facts_json", "training_needs", "needs_course_ids", "goal_score", "criteria_score", "score",
+          "manager_user_id", "manager_submitted_at")
+
+
+def _marks(rv):
+    """All that the one who rated wrote on a review, who and when: what a version keeps."""
+    return {**{k: rv[k] for k in _MARKS}, "goals": rv["goals"], "scores": {str(s["criterion_id"]): [s["manager_rating"], s["note"]] for s in rv["scores"]}}
+
+
+def _keep(conn, rid):
+    """The marks as they are now become the review's next version, and the current one."""
+    rv = get_review(conn, rid)
+    no, pct = 1 + max((v["no"] for v in rv["versions"]), default=0), percent(rv)
+    conn.execute("INSERT INTO hrm_appr_versions (review_id, no, user_id, created_at, pct, data) VALUES (?,?,?,?,?,?)",
+                 (rid, no, rv["manager_user_id"], rv["manager_submitted_at"], None if pct is None else f"{pct.normalize():f}",
+                  json.dumps(_marks(rv), ensure_ascii=False)))
+    conn.execute("UPDATE hrm_appr_reviews SET version_no=? WHERE id=?", (no, rid))
+
+
+def as_version(conn, rv, no):
+    """The review with the marks of its version `no`, to read; None = no such version. What HR and the worker did since is not
+    about these marks, so it is not on them."""
+    r = conn.execute("SELECT data FROM hrm_appr_versions WHERE review_id=? AND no=?", (rv["id"], no)).fetchone()
+    if not r:
+        return None
+    d = json.loads(r["data"])
+    marks = d.pop("scores")
+    d["scores"] = [dict(s, **dict(zip(("manager_rating", "note"), marks.get(str(s["criterion_id"]), (None, None))))) for s in rv["scores"]]
+    return {**rv, **d, "version_no": no, "now_no": no, "status": CONFIRMS[0], "final_rating": None, "signed_by": None, "signed_at": None, "ack_kind": None, "ack_at": None,
+            "ack_recorded_by": None}
+
+
+def use_version(rid, no, user):
+    """HR's review goes back to an earlier version: its marks, and who gave them. The one it leaves stays saved too."""
+    conn = get_db()
+    try:
+        rv, level = _load_for(conn, rid, user)
+        if level != "hr" or rv["status"] != "calibration" or not _task(user, rv, "calibration"):
+            return False, "hrm.perf.err.not_your_step"
+        v = as_version(conn, rv, no) if no != rv["version_no"] else None
+        if not v:
+            return False, "hrm.perf.err.not_found"
+        if v["manager_user_id"] == user["id"]:
+            return False, "hrm.perf.err.sod_manager"          # they could not confirm their own marks after it
+        if not (conn.execute(f"UPDATE hrm_appr_reviews SET {', '.join(k + '=?' for k in _MARKS)}, version_no=?, final_rating=NULL, calibrated_by=NULL, "
+                             "calibrated_at=NULL, updated_at=? WHERE id=? AND status='calibration'",
+                             [v[k] for k in _MARKS] + [no, utcnow(), rid]).rowcount or 0):
+            return False, "hrm.perf.err.not_your_step"
+        for s in v["scores"]:
+            conn.execute("UPDATE hrm_appr_scores SET manager_rating=?, note=? WHERE id=?", (s["manager_rating"], s["note"], s["id"]))
+        conn.execute("DELETE FROM hrm_appr_goals WHERE review_id=?", (rid,))          # they may have been changed between the two
+        for g in v["goals"]:
+            conn.execute(f"INSERT INTO hrm_appr_goals ({', '.join(g)}) VALUES ({','.join('?' * len(g))})", list(g.values()))
+        S.audit(conn, user, "hrm_perf_version", f"review {rid}: version {rv['version_no']} -> {no}")
+        conn.commit()
+        return True, rid
+    finally:
+        conn.close()
+
+
+def _act(user, rv, step, decision, reason=None, rung=None, before=None):
     t = _task(user, rv, step)
     if not t:
         return False, "hrm.perf.err.not_your_step"
-    res = wf.act(t["id"], user, decision, reason, rung=rung)
+    res = wf.act(t["id"], user, decision, reason, rung=rung, before=before)
     if not res["ok"]:
         e = res["error"]
         return False, e if e.startswith("hrm.") else "hrm.perf.err.wf_" + e
@@ -1265,19 +1423,7 @@ def manager_submit(rid, form, user, submit=True):
                 [utcnow(), rid] + ([] if seen is None else [user["id"], user["id"], seen])).rowcount or 0):
             conn.rollback()
             return False, "hrm.perf.err.changed" if get_review(conn, rid)["status"] == "manager_review" else "hrm.perf.err.not_your_step"
-        _save_ratings(conn, rv, form, "manager")
-        rv = get_review(conn, rid)
-        g, c, overall = compute(rv["goals"], rv["scores"], rv["goals_weight"], "manager")
-        course_ids = ",".join(str(i) for i in _ids(form, "needs_course_ids"))
-        facts = rv["facts_json"]
-        if form.get("facts"):               # a box the system has a record for takes nothing typed, also when the record came while the page was open
-            facts = json.dumps({f: x for _k, xs in _boxes(conn, rv) for f, v in xs if v == "—" and (x := _txt(form.get(f"f_{f}"), 20))})
-        conn.execute("UPDATE hrm_appr_reviews SET manager_comment=?, improve=?, facts_json=?, training_needs=?, needs_course_ids=?, "
-                     "goal_score=?, criteria_score=?, score=?, manager_user_id=?, updated_at=? WHERE id=?",
-                     (_txt(form.get("manager_comment"), 4000), _txt(form.get("improve", rv["improve"]), 2000),      # each page
-                      facts,
-                      _txt(form.get("training_needs", rv["training_needs"]), 2000), course_ids,              # asks for one of them
-                      g and str(g), c and str(c), overall and str(overall), user["id"], utcnow(), rid))
+        _write_marks(conn, rv, form, user["id"])
         conn.commit()
     finally:
         conn.close()
@@ -1308,7 +1454,9 @@ def to_confirm(user, step="manager_confirm"):
     """Those reviews, one group for each supervisor who rated, or for each department at the factory manager's step: [{id, name, rows}]."""
     follow_file(user)
     mine, out, lang, rows = confirm_tasks(user, step), {}, _lang(user), []
-    by = (lambda r: (r["manager_employee_id"], r["manager_name"])) if step == "manager_confirm" else (lambda r: (r["dept_id"] or r["department"] or None, r["department"]))
+    own = lambda ar, name: lang == "ar" and ar or name
+    by = (lambda r: (r["manager_employee_id"], own(r["manager_ar"], r["manager_name"]))) if step == "manager_confirm" else \
+        (lambda r: (r["dept_id"] or r["department"] or None, own(r["dept_ar"], r["department"])))
     conn = get_db()
     try:
         ids = list(mine)
@@ -1339,6 +1487,31 @@ def confirm(rid, user, decision, reason=None, task=None):
     step = t["step_key"] if t else CONFIRMS[0]
     res = _act(user, rv, step, decision, reason)
     return (True, step) if res[0] else res
+
+
+def amend(rid, form, user):
+    """The manager above changes the marks instead of confirming them as they are: the supervisor's stay saved as their own version, these
+    become the next one, given by this manager, and the review goes on as confirmed. Sent without a change, it is a plain confirmation."""
+    conn = get_db()
+    try:
+        rv, level = _load_for(conn, rid, user)
+    finally:
+        conn.close()
+    t = _task(user, rv, CONFIRMS[0]) if level else None
+    if not t:
+        return False, "hrm.perf.err.not_your_step"
+    if str(t["id"]) != form.get("task"):
+        return False, "hrm.perf.up.changed"
+
+    def write(conn):
+        if not rv["versions"]:                  # sent before versions were kept
+            _keep(conn, rid)
+        was = _marks(get_review(conn, rid))
+        _write_marks(conn, rv, form, rv["manager_user_id"])
+        if _marks(get_review(conn, rid)) != was:
+            conn.execute("UPDATE hrm_appr_reviews SET manager_user_id=?, manager_submitted_at=? WHERE id=?", (user["id"], utcnow(), rid))
+            _keep(conn, rid)
+    return _act(user, rv, CONFIRMS[0], "approve", before=write)
 
 
 def confirm_many(user, form, step="manager_confirm"):
@@ -1374,6 +1547,9 @@ def calibrate(rid, form, user, decision):
             return False, "hrm.perf.err.forbidden"
         if rv["status"] != "calibration" or not _task(user, rv, "calibration"):
             return False, "hrm.perf.err.not_your_step"
+        now = str(rv["version_no"] or "")
+        if form.get("version", now) != now:
+            return False, "hrm.perf.err.changed"            # somebody went to another version since this page was opened
         reason = _txt(form.get("calibration_note"), 2000)
         if decision == "approve":
             fr = _int(form.get("final_rating"), 1, rv["scale_max"])
@@ -1383,7 +1559,7 @@ def calibrate(rid, form, user, decision):
                 return False, "hrm.perf.err.calibration_note"
             if user["id"] in (wf._manager_of(conn, rv["employee_id"]), rv["manager_user_id"]):
                 return False, "hrm.perf.err.sod_manager"        # the engine refuses it too, but after the rating is stored
-            if not _set_final(conn, user, rid, rv["score"], fr, reason, " AND status='calibration'"):
+            if not _set_final(conn, user, rid, rv["score"], fr, reason, " AND status='calibration' AND COALESCE(version_no,0)=?", rv["version_no"] or 0):
                 return False, "hrm.perf.err.not_your_step"      # confirmed by somebody else meanwhile
             conn.commit()
     finally:
@@ -1818,7 +1994,7 @@ def _pre_hook(conn, inst, task, decision, user):
     mgr_uid = wf._manager_of(conn, r["employee_id"])
     if step == "manager_review" and user["id"] == _employee_user(conn, r["employee_id"]):
         return "hrm.perf.err.sod_self"       # a task step: the engine's requester/subject block does not apply
-    if step in ("self_review", "manager_review"):
+    if step in ("self_review", "manager_review", "manager_confirm"):
         key = "self_rating" if step == "self_review" else "manager_rating"
         if any(x[key] is None for x in goals + scores) or not (goals or scores):
             return "hrm.perf.err.incomplete"
@@ -1868,11 +2044,17 @@ def _post_hook(conn, inst, ctx, step_key, decision, user, data):
         extra = ""
         if decision == "reject" and inst["current_step"] == "manager_review":
             extra = ", final_rating=NULL, calibrated_by=NULL, calibrated_at=NULL"    # recalibrate after the rework
+            if not conn.execute("SELECT version_no FROM hrm_appr_reviews WHERE id=?", (rid,)).fetchone()["version_no"]:      # sent before versions were kept: this one too, before it is overwritten
+                _keep(conn, rid)
         conn.execute(f"UPDATE hrm_appr_reviews SET status=?{extra}, updated_at=? WHERE id=?", (status, now, rid))
         if step_key == "self_review":
             conn.execute("UPDATE hrm_appr_reviews SET self_submitted_at=? WHERE id=?", (now, rid))
         if step_key == "manager_review" and decision == "approve":
             conn.execute("UPDATE hrm_appr_reviews SET manager_submitted_at=? WHERE id=?", (now, rid))
+            _keep(conn, rid)
+        if step_key == "manager_confirm" and decision == "approve":
+            conn.execute("UPDATE hrm_appr_versions SET confirmed_by=?, confirmed_at=? WHERE review_id=? AND no=(SELECT version_no FROM hrm_appr_reviews WHERE id=?)",
+                         (user["id"], now, rid, rid))
         cy = conn.execute("SELECT c.self_due, c.manager_due FROM hrm_appr_cycles c JOIN hrm_appr_reviews r "
                           "ON r.cycle_id=c.id WHERE r.id=?", (rid,)).fetchone()
         if cy:

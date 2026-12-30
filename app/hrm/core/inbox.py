@@ -3,7 +3,7 @@
 describe(user, tasks, lang) adds to every pending task (workflow.pending_for rows):
   info  = {"emp": {id, code, name} | None, "parts": [(i18n key | None, text)], "url": str | None}
   can_reject = the step's definition (the one the instance started with) has an on_reject
-Amounts (a raise %, an advance principal) only for hrm_pay_amounts_view; nothing else
+Amounts (an advance principal) only for hrm_pay_amounts_view, a raise's % for whoever decides it; nothing else
 sensitive (national ID, bank) is ever read here.
 """
 import json
@@ -42,7 +42,7 @@ def _what(conn, t, ctx, lang, amounts):
     if st == "job_change":
         c = _one(conn, "SELECT * FROM hrm_changes WHERE id=?", (sid,)) or {}
         parts = [(f"hrm.chg.k.{c.get('kind')}", c.get("kind") or "")]
-        if amounts and c.get("change_pct") not in (None, ""):
+        if c.get("change_pct") not in (None, ""):
             parts.append((None, _pct(c["change_pct"]) or ""))
         if c.get("effective_date"):
             parts += [("hrm.wf.from", "from"), (None, c["effective_date"])]

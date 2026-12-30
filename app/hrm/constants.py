@@ -38,13 +38,11 @@ HRM_ROLE_PERMS = {
     "payroll_manager": ["hrm_time_view", "hrm_payroll_view", "hrm_payroll_approve", "hrm_pay_amounts_view"],
     "finance_payroll": ["hrm_payroll_view", "hrm_payroll_approve", "hrm_pay_amounts_view",
                         "hrm_exit_view"],
-    # existing procurement-ladder roles: HR approvals only
+    # existing procurement-ladder roles: HR approvals only; owner rule: pay amounts are for the HR manager, not for them
     "factory_manager": ["hrm_recruit_view", "hrm_recruit_approve", "hrm_payroll_view",
-                        "hrm_payroll_approve", "hrm_changes_view", "hrm_changes_approve",
-                        "hrm_pay_amounts_view"],
+                        "hrm_payroll_approve", "hrm_changes_view", "hrm_changes_approve"],
     "ceo": ["hrm_recruit_view", "hrm_recruit_approve", "hrm_payroll_view",
-            "hrm_payroll_approve", "hrm_changes_view", "hrm_changes_approve",
-            "hrm_pay_amounts_view"],
+            "hrm_payroll_approve", "hrm_changes_view", "hrm_changes_approve"],
     "it_onboarding": ["hrm_core_view", "hrm_onboard_view", "hrm_onboard_manage"],
     "hr_auditor": list(_VIEWS),
     "hr_admin": _VIEWS + ["hrm_core_manage"],      # HR settings, never amounts or sensitive data

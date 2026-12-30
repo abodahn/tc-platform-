@@ -647,6 +647,7 @@ def input_batch(batch_id):
 @bp.route("/payroll/inputs/<int:batch_id>/decide", methods=["POST"])
 @login_required
 @permission_required("hrm_payroll_approve")
+@permission_required("hrm_pay_amounts_view")          # both: nobody approves an amount they cannot see
 def input_decide(batch_id):
     conn = get_db()
     try:
@@ -705,6 +706,8 @@ _WAS_NOW = {"approve": "pending -> approved", "reject": "pending -> rejected", "
 @permission_required("hrm_payroll_manage", "hrm_payroll_approve")
 def waiting_move(adj_id=None, pen_id=None, batch_id=None):
     """An undecided item stops the month's run: decide it, or let it wait in the next month."""
+    if not pen_id and not _can("hrm_pay_amounts_view"):         # it undoes an approval; penalties are days, not money
+        abort(403)
     kind, iid, back = (("adjustment", adj_id, "adjustments") if adj_id else ("penalty", pen_id, "penalties") if pen_id
                        else ("batch", batch_id, "inputs"))
     conn = get_db()
@@ -726,6 +729,7 @@ def waiting_move(adj_id=None, pen_id=None, batch_id=None):
 @bp.route("/payroll/adjustments/<int:adj_id>/decide", methods=["POST"])
 @login_required
 @permission_required("hrm_payroll_approve")
+@permission_required("hrm_pay_amounts_view")
 def adjustment_decide(adj_id):
     conn = get_db()
     try:

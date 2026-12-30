@@ -21,9 +21,10 @@ def to_users(conn, usernames, key, title, message, link):
                      "created_at) VALUES ('info','hrm',?,?,?,?,?,?)", (title, message, u, link, ext, now))
 
 
-def to_perm(conn, perm, key, title, message, link, exclude=()):
-    """Every holder of `perm` except `exclude` (the maker never checks their own item)."""
-    to_users(conn, [u for u in holders(conn, perm) if u not in exclude], key, title, message, link)
+def to_perm(conn, perm, key, title, message, link, exclude=(), also=None):
+    """Every holder of `perm` (and of `also`) except `exclude` (the maker never checks their own item)."""
+    both = holders(conn, also) if also else None
+    to_users(conn, [u for u in holders(conn, perm) if u not in exclude and (both is None or u in both)], key, title, message, link)
 
 
 def user_of_employee(conn, emp_id):

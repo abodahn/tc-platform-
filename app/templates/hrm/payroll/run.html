@@ -53,7 +53,7 @@
         <td data-lv-primary><a href="{{ url_for('hrm_pay.input_batch', batch_id=w.id) if w.kind == 'batch' else url_for('hrm_pay.' + ep) }}"><span data-i18n="hrm.pay.wk.{{ w.kind }}">{{ w.kind }}</span> #{{ w.id }}</a> {{ (w.label or '')|ut }}</td>
         <td>{{ w.employee_name }} <span class="muted"><bdi>{{ w.employee_code }}</bdi></span></td>
         <td>{{ w.maker or '' }}</td>
-        <td>{% if can('hrm_payroll_manage') or can('hrm_payroll_approve') %}<form method="post" action="{{ url_for('hrm_pay.waiting_move', **{arg: w.id}) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <td>{% if (w.kind == 'penalty' or show_amounts) and (can('hrm_payroll_manage') or can('hrm_payroll_approve')) %}<form method="post" action="{{ url_for('hrm_pay.waiting_move', **{arg: w.id}) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <input type="hidden" name="run" value="{{ run.id }}">
           <button class="btn btn-ghost btn-sm" data-i18n="hrm.pay.run.move_next">Move to next month</button></form>{% endif %}</td>
       </tr>{% endfor %}</tbody>
