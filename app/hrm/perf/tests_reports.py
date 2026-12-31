@@ -105,11 +105,11 @@ def run():
         about = sql("SELECT description, description_ar FROM hrm_appr_criteria WHERE id=?", crit[0])[0]
         page = client("p.adm").get(pages[3]).get_data(as_text=True)
         check("an English reader gets the English explanation of a criterion", html.escape(about["description"], quote=False)[:40] in page and about["description_ar"][:40] not in page)
-        check("and by department", [x["dept_en"] for x in c["depts"]] == ["Demo RA", "Demo RB"] and all(x["depts"] == [4.0, 2.0] for x in c["items"]), c["depts"])
+        check("and by department", [x["dept_en"] for x in c["groups"]] == ["Demo RA", "Demo RB"] and all(x["means"] == [4.0, 2.0] for x in c["items"]), c["groups"])
         one_rater = R.criteria(U("p.adm"), R.load(U("p.adm"), {"mgr": str(emp["S-2"])}))["items"][0]
         check("under a filter the average of everybody stays beside it", (one_rater["n"], one_rater["mean"], one_rater["every"]) == (1, 2.0, 3.5), one_rater)
         far = R.criteria(U("p.far"), R.load(U("p.far"), {}))
-        check("inside the user's department only", [x["dept_en"] for x in far["depts"]] == ["Demo RA"] and far["items"][0]["n"] == 3)
+        check("inside the user's department only", [x["dept_en"] for x in far["groups"]] == ["Demo RA"] and far["items"][0]["n"] == 3)
 
         # ---- the names behind the numbers --------------------------------------------------
         def who(un="p.adm", **f):
@@ -152,8 +152,39 @@ def run():
         texts = [client("p.adm").get(u).get_data(as_text=True) for u in (pages[0], pages[1] + "?dept=-1", pages[2], pages[3])]
         check("no department on the file has words of its own too, in the tables and in the filters", who(dept=-1) == ["A-5"] and not any(">None" in x for x in texts)
               and all('data-i18n="mrep.no_dept"' in x and 'data-i18n="hrm.perf.rep.no_rater"' in x for x in texts), [x.count(">None") for x in texts])
+        check("in the order of the departments they come last, both ways", who(sort="dept_asc")[-1] == who(sort="dept_desc")[-1] == "A-5")
         sql("UPDATE prob_employees SET dept_id=?, department='Demo RA' WHERE id=?", dept["RA"], emp["A-5"])
         sql("UPDATE hrm_appr_reviews SET manager_employee_id=? WHERE id=?", emp["S-1"], rid["A-5"])
+
+        # ---- the lines of a department -----------------------------------------------------
+        line = {n: sql("INSERT INTO hrm_sections (name_en, name_ar, department_id, active) VALUES (?,?,?,1)", n, f"خط {n}", dept[d]) for n, d in (("3.10- Line 10", "RA"), ("3.2- Line 2", "RA"), ("4- Wash", "RB"))}
+        for code, n in (("A-1", "3.2- Line 2"), ("A-2", "3.2- Line 2"), ("A-3", "3.10- Line 10"), ("A-4", "3.10- Line 10"), ("B-1", "4- Wash"), ("B-3", "4- Wash")):
+            sql("UPDATE prob_employees SET section_id=? WHERE id=?", line[n], emp[code])
+        ra, l2, l10 = dept["RA"], line["3.2- Line 2"], line["3.10- Line 10"]
+        d = R.load(U("p.adm"), {"dept": str(ra)})
+        gs = R.groups(d["rows"], "sec_id", 5)
+        check("a department opens its own lines, line 2 before line 10, and those with none on the file", [x["sec_id"] for x in d["secs"]] == [-1, l2, l10]
+              and {g["sec_id"]: (g["total"], g["done"]) for g in gs} == {l2: (2, 2), l10: (2, 1), -1: (1, 0)} and [x["mgr_code"] for x in gs[0]["raters"]] == ["S-1"], d["secs"])
+        check("every number of a line opens exactly the people it counts", (who(dept=ra, sec=l2), who(dept=ra, sec=l10, show="left"), who(dept=ra, sec=-1)) == (["A-1", "A-2"], ["A-4"], ["A-5"])
+              and all(len(who(dept=ra, sec=g["sec_id"], rating=v)) == n for g in gs for v, n in g["counts"].items()) and who(dept=ra, sec=l10, mgr=emp["S-1"]) == ["A-3", "A-4"])
+        check("a line of another department, or with no department, narrows nothing", who(dept=dept["RB"], sec=l2) == ["B-1", "B-2"] and who(sec=l2) == who() and R.load(U("p.adm"), {"sec": str(l2)})["secs"] == [])
+        check("HR of one department opens no line of another", who("p.far", dept=dept["RB"], sec=line["4- Wash"]) == who("p.far"))
+        c = R.criteria(U("p.adm"), d)
+        check("the criteria of each line", (c["by"], [g["sec_id"] for g in c["groups"]], c["items"][0]["means"]) == ("sec", [l2, l10], [4.5, 3.0]), c["groups"])
+        check("those in no open cycle, by line", who(show="outside", dept=dept["RB"], sec=line["4- Wash"]) == ["B-3"])
+        far_line = sql("INSERT INTO hrm_sections (name_en, department_id, active) VALUES ('5- Dry',?,1)", dept["RB"])
+        sql("UPDATE prob_employees SET section_id=? WHERE id=?", far_line, emp["B-3"])
+        d = R.people(U("p.adm"), {"show": "outside", "dept": str(dept["RB"])})
+        check("and their own lines are the ones offered, though nobody of the cycle is in them", [x["sec_id"] for x in d["secs"]] == [far_line] and who(show="outside", dept=dept["RB"], sec=far_line) == ["B-3"]
+              and "saved" not in d["states"] and "back" in d["states"], (d["secs"], d["states"]))
+        d = R.load(U("p.adm"), {"dept": str(ra)})
+        check("in the order of the lines, the ones with none last", who(dept=ra, sort="sec_asc") == ["A-1", "A-2", "A-3", "A-4", "A-5"] and who(dept=ra, sort="sec_desc") == ["A-3", "A-4", "A-1", "A-2", "A-5"])
+        of_dept = [client("p.adm").get(f"{u}?dept={ra}").get_data(as_text=True) for u in (pages[0], pages[2], pages[3])]
+        check("the three reports list the lines, each opening the same report for it alone", all(f"sec={l2}" in x and f"sec={l10}" in x and x.index("3.2- Line 2") < x.index("3.10- Line 10") for x in of_dept)
+              and all(client("p.adm").get(f"{u}?dept={ra}&sec={l2}").status_code == 200 for u in pages), [f"sec={l2}" in x for x in of_dept])
+        check("without a department there is no list of lines", not any('name="sec"' in client("p.adm").get(u).get_data(as_text=True) for u in pages))
+        book = [list(r) for r in load_workbook(io.BytesIO(client("p.adm").get(f"/hr/perf/reports.xlsx?dept={ra}&sec={l2}").data)).active.iter_rows(values_only=True)]
+        check("the Excel says the line of each", [r for r in book if "3.2- Line 2" in r] and sum("3.2- Line 2" in r for r in book) == 2, book[:3])
 
         # HR reads their own appraisal as an employee: its result is nowhere until it is shared with them
         sql("UPDATE prob_employees SET user_id=? WHERE id=?", uid["p.far"], emp["A-1"])
@@ -193,7 +224,7 @@ def run():
         check("the download needs the right to export", client("p.od").get("/hr/perf/reports.xlsx").status_code == 403)
         r = client("p.hrm").get(f"/hr/perf/reports.xlsx?dept={dept['RA']}")
         rows = list(load_workbook(io.BytesIO(r.data)).active.iter_rows(values_only=True))
-        check("Excel: a head and the people of the filter, evaluated or not", [(x[0], x[6], x[9]) for x in rows[1:]] ==
+        check("Excel: a head and the people of the filter, evaluated or not", [(x[0], x[7], x[10]) for x in rows[1:]] ==
               [("A-1", "Yes", 100), ("A-2", "Yes", 80), ("A-3", "Yes", 60), ("A-4", "No", None), ("A-5", "No", None)], rows)
         rows = list(load_workbook(io.BytesIO(client("p.hrm").get(f"/hr/perf/reports.xlsx?crit={crit[0]}&mark=2").data)).active.iter_rows(values_only=True))
         check("the Excel of a list of names has those names and their mark", [(x[0], x[-1]) for x in rows[1:]] == [("B-1", 2)] and rows[0][-1] == R.people(U("p.adm"), {"crit": crit[0]})["crit"]["name_en"], rows)

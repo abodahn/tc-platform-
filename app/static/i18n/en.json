@@ -16199,7 +16199,7 @@
   "hrm.perf.rep.people.tab": "Employees",
   "hrm.perf.rep.people.title": "Employees behind the numbers",
   "hrm.perf.rep.people.sub": "Every number in the reports opens here with its names. Press a name to see the whole appraisal.",
-  "hrm.perf.rep.how": "Press any number to see the names behind it. Press the name of a department or of whoever evaluates to see this page for them alone.",
+  "hrm.perf.rep.how": "Press any number to see the names behind it. Press the name of a department, a line or whoever evaluates to see this page for them alone. Choose a department to see its lines and sections.",
   "hrm.perf.rep.names": "Show the names",
   "hrm.perf.rep.why": "Not evaluated yet: why",
   "hrm.perf.rep.where": "Evaluated: where the appraisal is now",
@@ -16234,6 +16234,10 @@
   "hrm.perf.rep.st.outside": "In no open cycle",
   "hrm.perf.rep.confirmed": "confirmed by HR",
   "hrm.perf.rep.unconfirmed": "not confirmed yet",
+  "hrm.perf.rep.sec": "Line / section",
+  "hrm.perf.rep.sec.by": "By line / section",
+  "hrm.perf.rep.no_sec": "No line or section on the file",
+  "hrm.perf.rep.heat_sec": "Average mark of each criterion in every line / section",
   "hrm.perf.rep.who.tab": "Who is evaluated",
   "hrm.perf.rep.who.title": "Who is evaluated and who is not",
   "hrm.perf.rep.who.sub": "Evaluated means the manager has sent the appraisal, whatever step it is at after that.",
@@ -16287,5 +16291,5 @@
   "hrm.perf.rep.criterion": "Criterion",
   "hrm.perf.rep.no_criteria": "The form of this cycle has no criteria.",
   "hrm.perf.rep.heat": "Average mark of each criterion in every department",
-  "hrm.perf.rep.heat_hint": "Every number is the average mark the department's employees got in that criterion. The stronger the colour, the higher it is. Press it to see each employee's mark. The marks are out of"
+  "hrm.perf.rep.heat_hint": "Every number is the average mark the employees of that department or line got in that criterion. The stronger the colour, the higher it is. Press it to see each employee's mark. The marks are out of"
 }

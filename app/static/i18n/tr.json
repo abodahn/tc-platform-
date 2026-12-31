@@ -16199,7 +16199,7 @@
   "hrm.perf.rep.people.tab": "Çalışanlar",
   "hrm.perf.rep.people.title": "Sayıların arkasındaki çalışanlar",
   "hrm.perf.rep.people.sub": "Raporlardaki her sayı burada isimleriyle açılır. Değerlendirmenin tamamını görmek için isme basın.",
-  "hrm.perf.rep.how": "Arkasındaki isimleri görmek için herhangi bir sayıya basın. Bu sayfayı yalnızca onlar için görmek üzere bölümün veya değerlendirenin adına basın.",
+  "hrm.perf.rep.how": "Arkasındaki isimleri görmek için herhangi bir sayıya basın. Bu sayfayı yalnızca onlar için görmek üzere departmanın, hattın veya değerlendirenin adına basın. Hatlarını ve bölümlerini görmek için bir departman seçin.",
   "hrm.perf.rep.names": "İsimleri göster",
   "hrm.perf.rep.why": "Henüz değerlendirilmedi: neden",
   "hrm.perf.rep.where": "Değerlendirildi: değerlendirme şimdi nerede",
@@ -16234,6 +16234,10 @@
   "hrm.perf.rep.st.outside": "Açık bir döngüde değil",
   "hrm.perf.rep.confirmed": "İK onayladı",
   "hrm.perf.rep.unconfirmed": "henüz onaylanmadı",
+  "hrm.perf.rep.sec": "Hat / bölüm",
+  "hrm.perf.rep.sec.by": "Hat / bölüme göre",
+  "hrm.perf.rep.no_sec": "Dosyada hat veya bölüm yok",
+  "hrm.perf.rep.heat_sec": "Her hat / bölümde her kriterin ortalama puanı",
   "hrm.perf.rep.who.tab": "Kim değerlendirildi",
   "hrm.perf.rep.who.title": "Kim değerlendirildi, kim değerlendirilmedi",
   "hrm.perf.rep.who.sub": "Değerlendirildi: yönetici değerlendirmeyi gönderdi; sonraki adımı ne olursa olsun.",
@@ -16286,6 +16290,6 @@
   "hrm.perf.rep.worst": "En zayıf kriter",
   "hrm.perf.rep.criterion": "Kriter",
   "hrm.perf.rep.no_criteria": "Bu dönemin formunda kriter yok.",
-  "hrm.perf.rep.heat": "Her bölümde her kriterin ortalama puanı",
-  "hrm.perf.rep.heat_hint": "Her sayı, bölüm çalışanlarının o kriterde aldığı ortalama puandır. Renk ne kadar koyuysa ortalama o kadar yüksektir. Her çalışanın puanını görmek için sayıya basın. En yüksek puan:"
+  "hrm.perf.rep.heat": "Her departmanda her kriterin ortalama puanı",
+  "hrm.perf.rep.heat_hint": "Her sayı, o departman veya hattaki çalışanların o kriterde aldığı ortalama puandır. Renk ne kadar koyuysa ortalama o kadar yüksektir. Her çalışanın puanını görmek için sayıya basın. En yüksek puan:"
 }

@@ -31,17 +31,17 @@
     {% if d.keep.mark %}{% call chip('mark', 'Mark in the criterion', {'mark': none}) %}{{ m.scale_label(d.scale, d.keep.mark|int) }}{% endcall %}{% endif %}</div>
   {{ lv_bar('hre-rep-people') }}
   <table class="tbl" data-lv-key="hre-rep-people">
-    <thead><tr>{% for col, key, label, first, cls in [('employee', 'hrm.perf.f.employee', 'Employee', 'asc', ''), ('dept', 'hrm.perf.f.dept', 'Department', 'asc', ''), ('mgr', 'hrm.perf.rep.rater', 'Who evaluates', 'asc', ''),
+    <thead><tr>{% for col, key, label, first, cls in [('employee', 'hrm.perf.f.employee', 'Employee', 'asc', ''), ('dept', 'hrm.perf.f.dept', 'Department', 'asc', ''), ('sec', 'hrm.perf.rep.sec', 'Line / section', 'asc', ''), ('mgr', 'hrm.perf.rep.rater', 'Who evaluates', 'asc', ''),
         ('mark', 'hrm.perf.rep.mark', 'Mark in the criterion', 'desc', ''), ('pct', 'hrm.perf.rep.pct', 'Result %', 'desc', 'num'), ('rating', 'hrm.perf.rep.rating', 'Rating', 'desc', ''),
         ('state', 'hrm.perf.rep.state', 'Where the appraisal is', 'asc', ''), ('sent', 'hrm.perf.rep.sent_on', 'Sent on', 'desc', '')] if col != 'mark' or d.crit %}
       {{ m.sorth('report_people', d.keep, d.sort, col, key, label, first, cls, col) }}{% endfor %}</tr></thead>
     <tbody>{% for r in people %}{% set url = r.id and url_for('hrm_perf.review', rid=r.id) %}<tr{% if url %} data-lv-href="{{ url }}"{% endif %}>
-      <td data-lv-primary>{% if url %}<a href="{{ url }}">{{ m.nm(r) }}</a>{% else %}{{ m.nm(r) }}{% endif %} <bdi class="muted">{{ r.employee_code }}</bdi></td><td>{{ rep.dept(r) }}</td><td>{{ rep.mgr(r) }}</td>
+      <td data-lv-primary>{% if url %}<a href="{{ url }}">{{ m.nm(r) }}</a>{% else %}{{ m.nm(r) }}{% endif %} <bdi class="muted">{{ r.employee_code }}</bdi></td><td>{{ rep.dept(r) }}</td><td>{{ rep.sec(r) }}</td><td>{{ rep.mgr(r) }}</td>
       {% if d.crit %}<td><b>{{ rep.word(d.scale, r.mark) }}</b></td>{% endif %}
       <td class="num">{{ rep.pct(r.pct if r.done else none) }}</td>
       <td>{% if r.done and r.rating %}{{ rep.word(d.scale, r.rating) }}{% if not r.final_rating %} <small class="muted" data-i18n="hrm.perf.rep.expected_s">(not confirmed yet)</small>{% endif %}{% else %}—{% endif %}</td>
       <td>{{ rep.state(r.state) }}</td><td><bdi>{{ (r.manager_submitted_at or '—')[:10] if r.done else '—' }}</bdi></td></tr>
-    {% else %}<tr><td colspan="8">{{ m.empty('hrm.perf.rep.none_here', 'Nobody matches these filters.') }}</td></tr>{% endfor %}</tbody>
+    {% else %}<tr><td colspan="9">{{ m.empty('hrm.perf.rep.none_here', 'Nobody matches these filters.') }}</td></tr>{% endfor %}</tbody>
   </table>
 </div>
 {{ pager(pg) }}

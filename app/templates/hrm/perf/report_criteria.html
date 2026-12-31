@@ -37,16 +37,21 @@
     </div>{% endif %}
   </section>{% endfor %}
 </div>{% endif %}
-{% if c.depts|length > 1 %}{% set all = marked|map(attribute='depts')|sum(start=[])|reject('none')|list %}{% set low, high = all|min, all|max %}
+{% if c.groups|length > 1 %}{% set all = marked|map(attribute='means')|sum(start=[])|reject('none')|list %}{% set low, high = all|min, all|max %}{% set lines = c.by == 'sec' %}
+{% macro cell(x, i) %}{% set v, g = x.means[i], c.groups[i] %}<td class="num"{% if v is not none %} style="background:color-mix(in srgb, #257de0 {{ (45 * (v - low) / ((high - low) or 1))|round|int }}%, transparent)"{% endif %}>{% if v is not none %}<a href="{{ rep.to('report_people', dict(q, **{c.by: g[c.by ~ '_id']}), crit=x.id, sort='mark_asc') }}">{{ '%.2f' % v }}</a>{% else %}—{% endif %}</td>{% endmacro %}
+{% macro title(g) %}<a href="{{ rep.to('report_criteria', dict(q, **{c.by: g[c.by ~ '_id']})) }}">{{ rep.name(c.by, g) }}</a>{% endmacro %}
 <div class="panel hre-sec">
-  <div class="panel-head"><h3 data-i18n="hrm.perf.rep.heat">Average mark of each criterion in every department</h3></div>
-  <div class="panel-pad" style="padding-bottom:0"><p class="muted" style="font-size:13.5px;margin:0"><span data-i18n="hrm.perf.rep.heat_hint">Every number is the average mark the department's employees got in that criterion. The stronger the colour, the higher it is. Press it to see each employee's mark. The marks are out of</span> {{ d.top }}.</p></div>
-  <div style="overflow-x:auto"><table class="tbl rep-heat">
-    <thead><tr><th data-i18n="hrm.perf.rep.criterion">Criterion</th>{% for g in c.depts %}<th class="num"><a href="{{ rep.to('report_criteria', q, dept=g.dept_id) }}">{{ rep.dept(g) }}</a></th>{% endfor %}<th class="num" data-i18n="hrm.perf.rep.every">Average of everybody</th></tr></thead>
-    <tbody>{% for x in marked %}<tr><td><b>{{ m.tx(x) }}</b></td>
-      {% for v in x.depts %}<td class="num"{% if v is not none %} style="background:color-mix(in srgb, #257de0 {{ (45 * (v - low) / ((high - low) or 1))|round|int }}%, transparent)"{% endif %}>{% if v is not none %}<a href="{{ rep.to('report_people', q, crit=x.id, dept=c.depts[loop.index0].dept_id, sort='mark_asc') }}">{{ '%.2f' % v }}</a>{% else %}—{% endif %}</td>{% endfor %}
+  <div class="panel-head">{% if lines %}<h3 data-i18n="hrm.perf.rep.heat_sec">Average mark of each criterion in every line / section</h3>{% else %}<h3 data-i18n="hrm.perf.rep.heat">Average mark of each criterion in every department</h3>{% endif %}</div>
+  <div class="panel-pad" style="padding-bottom:0"><p class="muted" style="font-size:13.5px;margin:0"><span data-i18n="hrm.perf.rep.heat_hint">Every number is the average mark the employees of that department or line got in that criterion. The stronger the colour, the higher it is. Press it to see each employee's mark. The marks are out of</span> {{ d.top }}.</p></div>
+  {% if lines %}<div class="box"><table class="tbl rep-heat">{#- there can be thirty of them: one row each -#}
+    <thead><tr><th data-i18n="hrm.perf.rep.sec">Line / section</th>{% for x in marked %}<th class="num">{{ m.tx(x) }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for g in c.groups %}{% set i = loop.index0 %}<tr><td><b>{{ title(g) }}</b></td>{% for x in marked %}{{ cell(x, i) }}{% endfor %}</tr>{% endfor %}
+      <tr><td><b data-i18n="hrm.perf.rep.every">Average of everybody</b></td>{% for x in marked %}<td class="num" style="padding:12px 10px"><b>{{ '%.2f' % x.every }}</b></td>{% endfor %}</tr></tbody>
+  </table></div>{% else %}<div style="overflow-x:auto"><table class="tbl rep-heat">
+    <thead><tr><th data-i18n="hrm.perf.rep.criterion">Criterion</th>{% for g in c.groups %}<th class="num">{{ title(g) }}</th>{% endfor %}<th class="num" data-i18n="hrm.perf.rep.every">Average of everybody</th></tr></thead>
+    <tbody>{% for x in marked %}<tr><td><b>{{ m.tx(x) }}</b></td>{% for g in c.groups %}{{ cell(x, loop.index0) }}{% endfor %}
       <td class="num" style="padding:12px 10px"><b>{{ '%.2f' % x.every }}</b></td></tr>{% endfor %}</tbody>
-  </table></div>
+  </table></div>{% endif %}
 </div>
 {% endif %}{% endif %}
 </div>

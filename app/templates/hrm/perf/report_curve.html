@@ -53,13 +53,13 @@
       <tr><th data-i18n="{{ head_key }}">{{ show }}</th><th class="num" data-i18n="hrm.perf.rep.people_n">Employees</th><th class="num" data-i18n="hrm.perf.rep.mean_s">Average</th>
       <th class="num" data-i18n="hrm.perf.rep.gap">Against everybody</th><th class="num" data-i18n="hrm.perf.rep.sd_s">Spread</th>{% for v in range(1, d.top + 1) %}<th class="num" title="{{ m.scale_label(d.scale, v) }}">{{ rep.word(d.scale, v) }}</th>{% endfor %}</tr></thead>
     <tbody>{% for g in rows %}{% set at = dict(q, **{col: g[col ~ '_id']}) %}<tr>
-      <td><a href="{{ rep.to('report_curve', at) }}">{{ rep.dept(g) if col == 'dept' else rep.mgr(g) }}</a></td>
+      <td><a href="{{ rep.to('report_curve', at) }}">{{ rep.name(col, g) }}</a></td>
       <td class="num">{{ rep.who(g.done, at, show='done') }}</td><td class="num"><b>{{ rep.pct(g.mean) }}</b></td><td class="num"><span dir="ltr">{{ '%+.1f' % (g.mean - d.mean) }}</span></td>
       <td class="num">{{ '%.1f' % g.sd if g.sd is not none else '—' }}</td>{% for v in range(1, d.top + 1) %}<td class="num">{{ rep.who(g.counts[v], at, rating=v) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
 </div>
 {% endmacro %}
-{{ table(depts, 'dept', 'hrm.perf.rep.dept.by', 'hrm.perf.f.dept', 'By department', 'Department') }}
+{% if secs %}{{ table(secs, 'sec', 'hrm.perf.rep.sec.by', 'hrm.perf.rep.sec', 'By line / section', 'Line / section') }}{% elif not q.dept %}{{ table(depts, 'dept', 'hrm.perf.rep.dept.by', 'hrm.perf.f.dept', 'By department', 'Department') }}{% endif %}
 {{ table(raters, 'mgr', 'hrm.perf.rep.mgr.by', 'hrm.perf.rep.rater', 'By who evaluates', 'Who evaluates') }}
 {{ an.chart_js() }}
 {% set links = [] %}{% for b in bars %}{% set _ = links.append(url_for('hrm_perf.report_people', **dict(q, at=b.from)) if b.n else '') %}{% endfor %}

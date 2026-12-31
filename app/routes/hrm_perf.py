@@ -230,7 +230,7 @@ def _sorts(user, cols):
 
 # ------------------------------------------------------------------------- reports
 def _report(page, d, **more):
-    q = {"cycle": d["cycle"] and d["cycle"]["id"], "dept": d["dept"], "mgr": d["mgr"]}
+    q = {"cycle": d["cycle"] and d["cycle"]["id"], "dept": d["dept"], "sec": d["sec"], "mgr": d["mgr"]}
     return render_template(f"hrm/perf/report_{page}.html", d=d, q=q, active="hrm_perf_reports", **more)
 
 
@@ -242,7 +242,8 @@ def reports():
     if not d["cycle"]:
         return _report("who", d)
     by = lambda k: sorted(R.groups(d["rows"], k, d["top"]), key=lambda g: (-g["left"], g["dept_en"] or "", g["mgr_name"] or ""))
-    return _report("who", d, st=R.stats(d["rows"], d["top"]), depts=by("dept_id"), raters=by("mgr_id"), LEFT=R.LEFT)
+    return _report("who", d, st=R.stats(d["rows"], d["top"]), depts=by("dept_id"), raters=by("mgr_id"), LEFT=R.LEFT,
+                   secs=sorted(R.groups(d["rows"], "sec_id", d["top"]), key=lambda g: R.natural(g["sec_en"])) if d["dept"] and not d["sec"] else [])
 
 
 @bp.route("/perf/reports/people")
@@ -271,7 +272,7 @@ def report_curve():
         return _report("curve", d)
     st = R.stats(d["rows"], d["top"])
     by = lambda k: sorted((g for g in R.groups(d["rows"], k, d["top"]) if g["n"]), key=lambda g: -g["mean"])
-    return _report("curve", d, st=st, bars=st["n"] and R.curve(d["rows"], st, d["top"]), depts=by("dept_id"), raters=by("mgr_id"),
+    return _report("curve", d, st=st, bars=st["n"] and R.curve(d["rows"], st, d["top"]), depts=by("dept_id"), raters=by("mgr_id"), secs=by("sec_id") if d["dept"] and not d["sec"] else [],
                    T=lambda k: t(P._lang(user), k))      # words inside a <canvas>: data-i18n cannot reach them
 
 
