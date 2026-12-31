@@ -11185,7 +11185,6 @@
   "hrm.perf.lc.s.manager_confirm": "üst yönetici onayı bekliyor",
   "hrm.perf.up.changed": "Hiçbir şey yapılmadı: siz bu sayfayı açtıktan sonra puanlar yeniden gönderildi. Bunlara bakın, sonra karar verin.",
   "hrm.perf.up.waiting": "Süpervizörlerinizden onayınızı bekleyen değerlendirmeler:",
-  "hrm.perf.up.open": "Listeyi aç",
   "hrm.perf.up.sign_hint": "Adınız ve imzanız formdaki müdür satırına yazılır, ardından İK inceler.",
   "hrm.perf.step.fm_approval": "Fabrika müdürü onayı",
   "hrm.wf.step.p7a_appraisal.fm_approval": "Fabrika müdürü onayı",

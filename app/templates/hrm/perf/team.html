@@ -15,8 +15,12 @@
     <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.pips') }}" data-i18n="hrm.perf.tab.pips">Improvement plans</a></div>{% endif %}
 </div>
 {% if not team_ok %}<p class="hre-note" data-i18n="hrm.perf.team.no_team">Nobody reports to you on the employee file.</p>{% endif %}
-{% if to_confirm %}<p class="hre-note hre-acts"><span><span data-i18n="hrm.perf.up.waiting">Ratings from your supervisors waiting for your confirmation:</span> <b><bdi>{{ '{:,}'.format(to_confirm) }}</bdi></b></span>
-  <a class="btn btn-primary btn-sm" href="{{ url_for('hrm_perf.confirm', step='manager_confirm') }}" data-i18n="hrm.perf.up.open">Open the list</a></p>{% endif %}
+{% if to_confirm %}<div class="panel" style="margin-bottom:14px">
+  <div class="panel-head"><h3><span data-i18n="hrm.perf.up.waiting">Ratings from your supervisors waiting for your confirmation:</span> <bdi>{{ '{:,}'.format(to_confirm|map(attribute='rows')|map('length')|sum) }}</bdi></h3>
+    <a class="btn btn-primary btn-sm" href="{{ url_for('hrm_perf.confirm', step='manager_confirm') }}" data-i18n="hrm.perf.up.title">Confirm your supervisors' ratings</a></div>
+  <div class="panel-pad">{% for g in to_confirm %}<details{{ ' open' if to_confirm|length == 1 }}><summary style="cursor:pointer;padding:12px 0"><b><bdi>{{ g.name or '—' }}</bdi></b> <span class="tag">{{ g.rows|length }}</span></summary>
+    <div style="max-height:420px;overflow:auto" tabindex="0" role="region" aria-label="{{ g.name or '—' }}">{{ m.marked(g.rows) }}</div></details>{% endfor %}</div>
+</div>{% endif %}
 {% if proxy %}{{ m.sign_for(proxy, False) }}{% endif %}
 <form method="get" class="hre-acts" style="margin-bottom:12px">
   <div class="field" style="margin:0;min-width:200px"><label for="f_s" class="sr-only" data-i18n="hrm.perf.f.status">Status</label>

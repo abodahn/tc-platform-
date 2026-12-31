@@ -11185,7 +11185,6 @@
   "hrm.perf.lc.s.manager_confirm": "waiting for the upper manager",
   "hrm.perf.up.changed": "Nothing was done: the marks were sent again after you opened this page. Look at them, then decide.",
   "hrm.perf.up.waiting": "Ratings from your supervisors waiting for your confirmation:",
-  "hrm.perf.up.open": "Open the list",
   "hrm.perf.up.sign_hint": "Your name and signature go on the manager's line of the form, then HR reviews it.",
   "hrm.perf.step.fm_approval": "Factory manager's approval",
   "hrm.wf.step.p7a_appraisal.fm_approval": "Factory manager's approval",

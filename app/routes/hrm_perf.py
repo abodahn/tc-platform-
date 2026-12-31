@@ -451,7 +451,7 @@ def team():
     rows = P.team_reviews(user, st)
     return render_template("hrm/perf/team.html", rows=rows, status=st, statuses=P.STATUSES,
                            pips=[p for p in P.pips_list(user, {}) if p["status"] in ("draft", "active")],
-                           team_ok=team_ok, to_confirm=len(P.confirm_tasks(user)), proxy=P.may_sign_for(user, "signed_by_proxy", rows), active="hrm_team_appraisals")
+                           team_ok=team_ok, to_confirm=P.to_confirm(user), proxy=P.may_sign_for(user, "signed_by_proxy", rows), active="hrm_team_appraisals")
 
 
 @bp.route("/team/confirm", methods=["GET", "POST"], defaults={"step": "manager_confirm"})

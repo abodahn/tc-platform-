@@ -29,8 +29,7 @@
   <div class="panel-head"><h3><bdi>{{ g.name or '—' }}</bdi></h3>
     <button class="btn btn-primary btn-sm" form="up" name="of" value="{{ g.id }}"><span data-i18n="{{ x }}group">{{ nav_t(x ~ 'group') }}</span> <bdi>({{ '{:,}'.format(g.rows|length) }})</bdi></button></div>
   <div class="panel-pad"{% if g.rows|length > 12 %} style="max-height:420px;overflow:auto" tabindex="0" role="region" aria-label="{{ g.name or '—' }}"{% endif %}>
-    {% for r in g.rows %}<a class="hre-row" style="display:flex;justify-content:space-between;text-decoration:none;color:inherit;min-height:48px" href="{{ url_for('hrm_perf.review', rid=r.id) }}">
-      <span class="t">{{ m.nm(r) }} <bdi class="muted">{{ r.employee_code }}</bdi></span><span>{% if fm and r.final_label %}<span class="tag">{{ r.final_label }}</span> {% endif %}<b><bdi>{{ '{:f}'.format(r.pct.normalize()) ~ '%' if r.pct is not none else '—' }}</bdi></b></span></a>{% endfor %}
+    {{ m.marked(g.rows, fm) }}
   </div>
 </div>
 {% endfor %}

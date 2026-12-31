@@ -11185,7 +11185,6 @@
   "hrm.perf.lc.s.manager_confirm": "بانتظار تأكيد المدير الأعلى",
   "hrm.perf.up.changed": "لم يتم شيء: أُرسلت الدرجات مرة أخرى بعد أن فتحت هذه الصفحة. راجعها ثم قرّر.",
   "hrm.perf.up.waiting": "تقييمات من مشرفيك بانتظار تأكيدك:",
-  "hrm.perf.up.open": "افتح القائمة",
   "hrm.perf.up.sign_hint": "يُكتب اسمك وتوقيعك في خانة المدير بالنموذج، ثم تراجعه الموارد البشرية.",
   "hrm.perf.step.fm_approval": "موافقة مدير المصنع",
   "hrm.wf.step.p7a_appraisal.fm_approval": "موافقة مدير المصنع",

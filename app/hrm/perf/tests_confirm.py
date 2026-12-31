@@ -126,6 +126,8 @@ def run():
         form = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)"', page.split('id="up"')[1].split("</form>")[0]), _csrf="tok")
         check("the page lists each supervisor with their workers and scores", groups("c.top") == {"S-1": ["W-1", "W-2", "W-3"], "S-2": ["W-4", "W-5"]} and "100%" in page and "80%" in page
               and page.count('name="of"') == 2 and len(form["tasks"].split()) == 5, form)
+        page = top.get("/hr/team/appraisals").get_data(as_text=True)
+        check("the team page itself shows the people under each supervisor", all(f"/hr/perf/appraisals/{rid[w]}" in page for g in groups("c.top").values() for w in g) and groups("c.top"), groups("c.top"))
         check("the team page and the inbox lead to it", "/hr/team/confirm" in top.get("/hr/team/appraisals").get_data(as_text=True) and "/hr/team/confirm" in top.get("/hr/approvals").get_data(as_text=True)
               and "/hr/team/confirm" not in client("c.s1").get("/hr/team/appraisals").get_data(as_text=True))
         for un in ("c.boss", "c.s1", "c.od", "c.hrm"):

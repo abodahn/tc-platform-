@@ -69,6 +69,10 @@
 </form></div>
 {% endmacro %}
 
+{#- the people of one group whose marks wait for a decision: name, code and result, each opens the review -#}
+{% macro marked(rows, rating=False) %}{% for r in rows %}<a class="hre-row" style="display:flex;justify-content:space-between;text-decoration:none;color:inherit;min-height:48px" href="{{ url_for('hrm_perf.review', rid=r.id) }}">
+      <span class="t">{{ nm(r) }} <bdi class="muted">{{ r.employee_code }}</bdi></span><span>{% if rating and r.final_label %}<span class="tag">{{ r.final_label }}</span> {% endif %}<b><bdi>{{ '{:f}'.format(r.pct.normalize()) ~ '%' if r.pct is not none else '—' }}</bdi></b></span></a>{% endfor %}{% endmacro %}
+
 {#- who sent a review back to the rater, before their reason -#}
 {% macro back_from(rv) %}{% if rv.returned_by == 'manager_confirm' %}<b data-i18n="hrm.perf.rate.returned_up">The upper manager sent it back:</b>{% else %}<b data-i18n="hrm.perf.rate.returned">HR sent it back to you:</b>{% endif %}{% endmacro %}
 
