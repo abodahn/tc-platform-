@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% import "hrm/perf/_rep.html" as rep with context %}
+{% import "hrm/analytics/_m.html" as an with context %}
+{% block title %}Bell curve{% endblock %}
+{% set back_parent = url_for('hrm_perf.overview') %}
+{% block head %}{{ rep.style() }}{% endblock %}
+{% block content %}
+<div class="hre rep">
+{{ rep.head('curve', d, q, 'Performance bell curve', 'How the results of the evaluated people are spread, from the weakest to the strongest.') }}
+{% if d.cycle and not bars %}<div class="panel panel-pad">{{ m.empty('hrm.perf.rep.nobody', 'Nobody has been evaluated yet.') }}</div>
+{% elif d.cycle %}
+<div class="hre-kpis">
+  <div class="hre-kpi"><b>{{ rep.n(st.n) }}</b><span data-i18n="hrm.perf.rep.in_curve">People in the curve</span></div>
+  <div class="hre-kpi"><b>{{ rep.pct(st.mean) }}</b><span data-i18n="hrm.perf.rep.mean">Average result</span></div>
+  <div class="hre-kpi"><b>{{ '%.1f' % st.sd if st.sd is not none else '—' }}</b><span data-i18n="hrm.perf.rep.sd">Spread (standard deviation, points)</span></div>
+  {% if st.sd %}<div class="hre-kpi"><b><bdi dir="ltr">{{ '%.0f' % [st.mean - st.sd, 0]|max }}% – {{ '%.0f' % [st.mean + st.sd, 100]|min }}%</bdi></b><span data-i18n="hrm.perf.rep.most">Usual range (average ± spread)</span></div>{% endif %}
+</div>
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.rep.chart">Number of people at each result</h3></div>
+  <div class="panel-pad">
+    {% set sets = [{'label': T('hrm.perf.rep.people_n'), 'data': bars|map(attribute='n')|list, 'backgroundColor': '#257de0', 'borderRadius': 4, 'categoryPercentage': 1, 'barPercentage': 0.94, 'order': 2}] %}
+    {% if st.sd %}{% set sets = sets + [{'type': 'line', 'label': T('hrm.perf.rep.bell'), 'data': bars|map(attribute='bell')|list, 'borderColor': '#f47230', 'backgroundColor': '#f47230', 'borderWidth': 2, 'tension': 0.4, 'pointRadius': 0, 'pointHitRadius': 14, 'order': 1}] %}{% endif %}
+    {% set labels = [] %}{% for b in bars %}{% set _ = labels.append(b.from ~ '–' ~ b.to ~ '%') %}{% endfor %}
+    <div dir="ltr">{{ an.chart('bell', 'bar', labels, sets) }}</div>
+    {% if st.sd %}<p class="muted" style="font-size:13.5px;margin:12px 0 0" data-i18n="hrm.perf.rep.read">The columns are the real number of people. The line is how a normal spread with the same average would look. Columns piled on the right mean generous marks; on the left, strict ones; one very tall column means most people got nearly the same mark.</p>{% endif %}
+    <details style="margin-top:10px"><summary data-i18n="hrm.perf.rep.numbers">The numbers of the chart</summary>
+      <table class="tbl"><thead><tr><th data-i18n="hrm.perf.rep.pct">Result %</th><th class="num" data-i18n="hrm.perf.rep.people_n">People</th><th class="num" data-i18n="hrm.perf.rep.bell">Normal curve</th></tr></thead>
+        <tbody>{% for b in bars %}<tr><td><span dir="ltr">{{ labels[loop.index0] }}</span></td><td class="num">{{ rep.n(b.n) }}</td><td class="num">{{ b.bell if b.bell is not none else '—' }}</td></tr>{% endfor %}</tbody></table></details>
+  </div>
+</div>
+
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.rep.ratings">People at each rating</h3></div>
+  <table class="tbl">
+    <thead><tr><th data-i18n="hrm.perf.rep.rating">Rating</th><th class="num" data-i18n="hrm.perf.rep.from">Starts at</th><th class="num" data-i18n="hrm.perf.rep.people_n">People</th><th>%</th></tr></thead>
+    <tbody>{% for v in range(d.top, 0, -1) %}{% set share = 100 * st.counts[v] / st.done %}<tr>
+      <td>{{ m.scale_label(d.scale, v) }}</td><td class="num">{% if v > 1 %}<span dir="ltr">{{ '%g' % d.limits[v - 2]|float }}%</span>{% else %}—{% endif %}</td>
+      <td class="num"><b>{{ rep.n(st.counts[v]) }}</b></td>
+      <td><div class="rep-bar" aria-hidden="true"><i style="width:{{ share }}%"></i></div><small>{{ rep.pct(share) }}</small></td></tr>{% endfor %}</tbody>
+  </table>
+  <p class="muted" style="font-size:13.5px;padding:0 16px 14px;margin:10px 0 0"><span data-i18n="hrm.perf.rep.final_n">Final ratings confirmed by HR:</span> <b>{{ rep.n(st.final) }}</b>.
+    <span data-i18n="hrm.perf.rep.worked_n">Worked out from the result % until HR confirms:</span> <b>{{ rep.n(st.done - st.final) }}</b>.</p>
+</div>
+
+{% macro table(rows, key, head_key, head, show) %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="{{ key }}">{{ head }}</h3></div>
+  <div class="box"><table class="tbl">
+    <thead><tr><th data-i18n="{{ head_key }}">{{ show }}</th><th class="num" data-i18n="hrm.perf.rep.people_n">People</th><th class="num" data-i18n="hrm.perf.rep.mean_s">Average</th>
+      <th class="num" data-i18n="hrm.perf.rep.gap">Against everybody</th><th class="num" data-i18n="hrm.perf.rep.sd_s">Spread</th>{% for v in range(1, d.top + 1) %}<th class="num" title="{{ m.scale_label(d.scale, v) }}">{{ v }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for g in rows %}<tr>
+      <td>{% if key == 'hrm.perf.rep.dept.by' %}{% if g.dept_id %}<a href="{{ rep.to('report_curve', q, dept=g.dept_id) }}">{{ rep.dept(g) }}</a>{% else %}{{ rep.dept(g) }}{% endif %}
+          {% elif g.mgr_id %}<a href="{{ rep.to('report_curve', q, mgr=g.mgr_id) }}">{{ rep.mgr(g) }}</a>{% else %}{{ rep.mgr(g) }}{% endif %}</td>
+      <td class="num">{{ rep.n(g.n) }}</td><td class="num"><b>{{ rep.pct(g.mean) }}</b></td><td class="num"><span dir="ltr">{{ '%+.1f' % (g.mean - d.mean) }}</span></td>
+      <td class="num">{{ '%.1f' % g.sd if g.sd is not none else '—' }}</td>{% for v in range(1, d.top + 1) %}<td class="num">{{ rep.n(g.counts[v]) if g.counts[v] else '·' }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endmacro %}
+{{ table(depts, 'hrm.perf.rep.dept.by', 'hrm.perf.f.dept', 'By department', 'Department') }}
+{{ table(raters, 'hrm.perf.rep.mgr.by', 'hrm.perf.rep.rater', 'By who evaluates', 'Who evaluates') }}
+{{ an.chart_js() }}
+{% endif %}
+</div>
+{% endblock %}

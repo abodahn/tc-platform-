@@ -343,6 +343,7 @@ for _sec in NAV:
         _at = next((n for n, it in enumerate(_sec["items"]) if it[0] == "prob_dashboard"), len(_sec["items"]))
         _sec["items"][_at:_at] = [
             ("hrm_perf", "hrm.perf.nav.perf", "trend", "hrm_perf.overview", _HRE_ANY_PERF, "hrm.perf.nav.band"),
+            ("hrm_perf_reports", "hrm.perf.nav.reports", "chart", "hrm_perf.reports", "hrm_perf_view", "hrm.perf.nav.band"),
             ("hrm_learn", "hrm.learn.nav.learn", "book", "hrm_learn.admin", _HRE_ANY_LEARN, "hrm.perf.nav.band"),
             ("hrm_skills", "hrm.learn.nav.skills", "chart", "hrm_learn.skills", _HRE_ANY_LEARN, "hrm.perf.nav.band"),
             ("hrm_me_reviews", "hrm.perf.me.t_reviews", "report", "hrm_perf.my_reviews", "hrm_self", "hrm.perf.nav.band"),

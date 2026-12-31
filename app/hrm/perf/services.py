@@ -1603,6 +1603,11 @@ def _limits(conn, f, top):
     return [((r - Decimal("0.5")) / top * HUNDRED).quantize(Q2) for r in range(2, top + 1)]
 
 
+def rating_at(score, top, limits):
+    """The rating a score gives, by the % where ratings 2..top start (_limits)."""
+    return 1 + sum((score / top * HUNDRED).quantize(Q2, rounding=ROUND_HALF_UP) >= x for x in limits)
+
+
 def bulk(user, f):
     """What the reviews list (filter `f`: one cycle, waiting for calibration or for the sign-off) lets this user decide
     together; None = nothing there is theirs. Left out and counted (others): one's own team, those one confirmed oneself,
@@ -1631,8 +1636,7 @@ def bulk(user, f):
         if r["employee_id"] in team or me and me == r["manager_employee_id"] or user["id"] == r["manager_user_id"] or _dec(r["score"]) is None \
                 or (r["wf_instance_id"] in back if step == "calibration" else user["id"] == r["calibrated_by"] or r["final_rating"] is None):
             continue
-        rating = r["final_rating"] if step == "hr_signoff" else limits and (
-            1 + sum((_dec(r["score"]) / top * HUNDRED).quantize(Q2, rounding=ROUND_HALF_UP) >= x for x in limits))
+        rating = r["final_rating"] if step == "hr_signoff" else limits and rating_at(_dec(r["score"]), top, limits)
         rows.append({"id": r["id"], "task": mine[r["wf_instance_id"]], "rated": r["calibrated_at"] or "", "score": r["score"], "rating": rating})
         to[r["id"]] = rating
         if rating:

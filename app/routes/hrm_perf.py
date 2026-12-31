@@ -6,6 +6,8 @@ HR lane E — performance pages under /hr:
   /hr/perf/appraisals [/<id>]       every review in scope (HR; confirm or sign a whole list) / one review (HR, the line manager)
   /hr/perf/appraisals/<id>/sheet    one review as the factory's paper form, to read or print (whoever may open the review)
   /hr/perf/appraisals.csv           appraisal register (hrm_data_export, audited)
+  /hr/perf/reports                  who is evaluated and who is not, by department and by who rates (.xlsx: hrm_data_export, audited)
+  /hr/perf/reports/curve            the bell curve of the results     /hr/perf/reports/criteria   the marks of every criterion
   /hr/perf/goals                    goals / KPIs across reviews, incl. the onboarding 3-month KPI plan
   /hr/perf/lifecycle [/<emp_id>]    probation -> confirmed -> appraisals -> changes timeline per employee
   /hr/perf/pips [/new, /<id>]       performance improvement plans
@@ -15,11 +17,12 @@ HR lane E — performance pages under /hr:
   /hr/rate/<employee code>          what a card opens: the manager's rating form, made for a phone
 Every POST carries the CSRF token (app/csrf.py); every view re-checks access server-side.
 """
-from flask import Blueprint, Response, abort, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, send_file, session, url_for
 
 from app.auth import current_user, login_required, permission_required
 from app.db import get_db
 from app.hrm.core import services as S
+from app.hrm.perf import reports as R
 from app.hrm.perf import services as P
 
 bp = Blueprint("hrm_perf", __name__, url_prefix="/hr")
@@ -215,6 +218,59 @@ def appraisals_csv():
         abort(403)
     return Response(P.export_csv(user, request.args), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=appraisals.csv"})
+
+
+# ------------------------------------------------------------------------- reports
+def _report(page, d, **more):
+    q = {"cycle": d["cycle"] and d["cycle"]["id"], "dept": d["dept"], "mgr": d["mgr"]}
+    return render_template(f"hrm/perf/report_{page}.html", d=d, q=q, active="hrm_perf_reports", **more)
+
+
+@bp.route("/perf/reports")
+@login_required
+@permission_required(PV)
+def reports():
+    d, done = R.load(_u(), request.args), request.args.get("show") == "done"
+    if not d["cycle"]:
+        return _report("who", d)
+    by = lambda k: sorted(R.groups(d["rows"], k, d["top"]), key=lambda g: (-g["left"], g["dept_en"] or "", g["mgr_name"] or ""))
+    people = [r for r in d["rows"] if r["done"] == done]
+    cut = None if d["dept"] or d["mgr"] else R.SHOWN
+    return _report("who", d, st=R.stats(d["rows"], d["top"]), depts=by("dept_id"), raters=by("mgr_id"), done=done, people=people[:cut],
+                   more=cut and len(people) > cut, steps=[(s, n) for s in P.STATUSES if (n := sum(r["status"] == s for r in d["rows"]))])
+
+
+@bp.route("/perf/reports/curve")
+@login_required
+@permission_required(PV)
+def report_curve():
+    from app.approvals.guide import t
+    user = _u()
+    d = R.load(user, request.args)
+    if not d["cycle"]:
+        return _report("curve", d)
+    st = R.stats(d["rows"], d["top"])
+    by = lambda k: sorted((g for g in R.groups(d["rows"], k, d["top"]) if g["n"]), key=lambda g: -g["mean"])
+    return _report("curve", d, st=st, bars=st["n"] and R.curve(d["rows"], st, d["top"]), depts=by("dept_id"), raters=by("mgr_id"),
+                   T=lambda k: t(P._lang(user), k))      # words inside a <canvas>: data-i18n cannot reach them
+
+
+@bp.route("/perf/reports/criteria")
+@login_required
+@permission_required(PV)
+def report_criteria():
+    d = R.load(_u(), request.args)
+    return _report("criteria", d, c=d["cycle"] and R.criteria(_u(), d))
+
+
+@bp.route("/perf/reports.xlsx")
+@login_required
+@permission_required(PV)
+def reports_xlsx():
+    if not P.can(_u(), "hrm_data_export"):
+        abort(403)
+    got = R.xlsx(_u(), request.args) or abort(404)
+    return send_file(got[0], mimetype=got[1], as_attachment=True, download_name="appraisal_report.xlsx")
 
 
 # ----------------------------------------------------------------- the worker's QR card

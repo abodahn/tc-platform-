@@ -68,6 +68,7 @@ DESKS = [
                               "prob_reports", "prob_import", "prob_settings"])]),
     ("hrd_growth", "hrm.desk.growth", [
         ("perf", "lane", ["hrm_perf"]),
+        ("perf_rep", "lane", ["hrm_perf_reports"]),
         ("learn", "lane", ["hrm_learn", "hrm_skills"]),
         ("comp", "lane", ["hrm_comp", "hrm_comp_plans", "hrm_comp_bands"]),
         ("benefits", "lane", ["hrm_ben_admin"]),
