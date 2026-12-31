@@ -5,39 +5,48 @@
 {% set back_parent = url_for('hrm_perf.overview') %}
 {% block head %}{{ rep.style() }}{% endblock %}
 {% block content %}
+{% macro of(v) %}<span class="big"><b>{{ '%.2f' % v }}</b></span> <span class="muted"><span data-i18n="hrm.perf.rep.of">out of</span> {{ d.top }}</span>{% endmacro %}
 <div class="hre rep">
-{{ rep.head('criteria', d, q, 'Marks of each criterion', 'Every criterion on the form, its weight, and the marks people got in it.') }}
+{{ rep.head('criteria', d, q, 'Marks of each criterion', 'What the employees got in every criterion of the form.') }}
 {% if d.cycle %}
 {% set marked = c['items']|selectattr('n')|list %}
+{% if not c['items'] %}<div class="panel panel-pad">{{ m.empty('hrm.perf.rep.no_criteria', 'The form of this cycle has no criteria.') }}</div>
+{% elif not marked %}<div class="panel panel-pad" style="margin-bottom:16px">{{ m.empty('hrm.perf.rep.nobody', 'Nobody has been evaluated yet.') }}</div>{% endif %}
 {% if marked|length > 1 %}{% set order = marked|sort(attribute='mean') %}
 <div class="grid cols-2" style="margin-bottom:16px">
   {% for x, key, label in [(order[-1], 'best', 'Strongest criterion'), (order[0], 'worst', 'Weakest criterion')] %}
-  <div class="hre-kpi"><span data-i18n="hrm.perf.rep.{{ key }}">{{ label }}</span><b style="font-size:18px">{{ m.tx(x) }}</b><span dir="ltr">{{ '%.2f' % x.mean }} / {{ d.top }}</span></div>{% endfor %}
+  <a class="hre-kpi" href="#c{{ x.id }}"><span data-i18n="hrm.perf.rep.{{ key }}">{{ label }}</span><b style="font-size:18px">{{ m.tx(x) }}</b><span data-i18n="hrm.perf.rep.mean_mark">Average mark of the employees</span> {{ of(x.mean) }}</a>{% endfor %}
 </div>{% endif %}
+{% if c['items'] %}
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.perf.rep.criteria.title">Marks of each criterion</h3></div>
-  <div class="panel-pad" style="padding-bottom:0"><p class="rep-key">{% for v in range(1, d.top + 1) %}<span><i style="background:var(--r{{ v }}, var(--r5))"></i>{{ m.scale_label(d.scale, v) }}</span>{% endfor %}</p></div>
-  <table class="tbl">
-    <thead><tr><th>#</th><th data-i18n="hrm.perf.rep.criterion">Criterion</th><th class="num" data-i18n="hrm.perf.f.weight">Weight %</th><th class="num" data-i18n="hrm.perf.rep.mean_s">Average</th>
-      <th data-i18n="hrm.perf.rep.marks">Marks</th>{% for v in range(1, d.top + 1) %}<th class="num" title="{{ m.scale_label(d.scale, v) }}">{{ v }}</th>{% endfor %}</tr></thead>
-    <tbody>{% for x in c['items'] %}<tr>
-      <td>{{ loop.index }}</td><td style="min-width:220px"><b>{{ m.tx(x) }}</b>{% set about = x['description_' ~ m.lang] or x.description %}{% if about %}<br><small class="muted">{{ about }}</small>{% endif %}</td>
-      <td class="num">{{ x.weight }}</td><td class="num"><b>{{ '%.2f' % x.mean if x.n else '—' }}</b></td>
-      <td style="min-width:180px"><div class="rep-bar big" aria-hidden="true">{% for v, k in x.counts.items() if k %}<i style="width:{{ 100 * k / x.n }}%;background:var(--r{{ v }}, var(--r5))" title="{{ v }}: {{ '{:,}'.format(k) }} ({{ '%.1f' % (100 * k / x.n) }}%)"></i>{% endfor %}</div></td>
-      {% for k in x.counts.values() %}<td class="num">{{ rep.n(k) }}</td>{% endfor %}</tr>
-    {% else %}<tr><td colspan="{{ 5 + d.top }}">{{ m.empty('hrm.perf.rep.no_criteria', 'The form of this cycle has no criteria.') }}</td></tr>{% endfor %}</tbody>
-  </table>
-  {% if not marked %}{{ m.empty('hrm.perf.rep.nobody', 'Nobody has been evaluated yet.') }}{% endif %}
-</div>
-{% if c.depts|length > 1 %}{% set all = c.depts|map(attribute='means')|sum(start=[])|reject('none')|list %}{% set low, high = all|min, all|max %}
+  <div class="panel-pad">
+    <p style="margin:0 0 8px" data-i18n="hrm.perf.rep.marks_how">In every criterion each employee gets one of these marks. Under the criterion you see how many got each one; press a box to see their names.</p>
+    <p class="rep-key">{% for v in range(d.top, 0, -1) %}<span><i style="background:var(--r{{ v }}, var(--r5))"></i>{{ m.scale_label(d.scale, v) }}</span>{% endfor %}</p>
+  </div>
+  {% for x in c['items'] %}{% set about = x['description_' ~ m.lang] or x.description %}
+  <section class="rep-crit" id="c{{ x.id }}">
+    <div><h3>{{ loop.index }}. {{ m.tx(x) }}</h3>{% if about %}<p class="muted">{{ about }}</p>{% endif %}
+      <p><span data-i18n="hrm.perf.rep.weight">Weight in the appraisal:</span> <b><bdi dir="ltr">{{ x.weight }}%</bdi></b></p></div>
+    {% if x.n %}<div>
+      <p><span data-i18n="hrm.perf.rep.mean_mark">Average mark of the employees</span>: {{ of(x.mean) }}{% if q.dept or q.mgr %} · <span class="muted"><span data-i18n="hrm.perf.rep.every">Average of everybody</span>: <b>{{ '%.2f' % x.every }}</b></span>{% endif %}</p>
+      <div class="rep-bar big" aria-hidden="true">{% for v, k in x.counts.items()|reverse if k %}<i style="width:{{ 100 * k / x.n }}%;background:var(--r{{ v }}, var(--r5))"></i>{% endfor %}</div>
+      <div class="rep-marks">{% for v in range(d.top, 0, -1) %}{% set k = x.counts[v] %}
+        <{% if k %}a href="{{ rep.to('report_people', q, crit=x.id, mark=v) }}"{% else %}div{% endif %} class="rep-mark"><i style="background:var(--r{{ v }}, var(--r5))"></i>{{ rep.word(d.scale, v) }}<br>
+          <b>{{ rep.n(k) }}</b> <span data-i18n="hrm.perf.rep.emp">employees</span><br><small>{{ rep.pct(100 * k / x.n) }}</small></{{ 'a' if k else 'div' }}>{% endfor %}</div>
+    </div>{% endif %}
+  </section>{% endfor %}
+</div>{% endif %}
+{% if c.depts|length > 1 %}{% set all = marked|map(attribute='depts')|sum(start=[])|reject('none')|list %}{% set low, high = all|min, all|max %}
 <div class="panel hre-sec">
-  <div class="panel-head"><h3 data-i18n="hrm.perf.rep.heat">Average of each criterion in every department</h3></div>
-  <div class="panel-pad" style="padding-bottom:0"><p class="muted" style="font-size:13.5px;margin:0" data-i18n="hrm.perf.rep.heat_hint">The numbers on top are the criteria in the table above. The stronger the colour, the higher the average.</p></div>
-  <table class="tbl rep-heat">
-    <thead><tr><th data-i18n="hrm.perf.f.dept">Department</th>{% for x in c['items'] %}<th class="num" title="{{ m.tx(x) }}">{{ loop.index }}</th>{% endfor %}</tr></thead>
-    <tbody>{% for x in c.depts %}<tr><td><a href="{{ rep.to('report_criteria', q, dept=x.dept_id) }}">{{ rep.dept(x) }}</a></td>
-      {% for v in x.means %}<td class="num"{% if v is not none %} style="background:color-mix(in srgb, #257de0 {{ (45 * (v - low) / ((high - low) or 1))|round|int }}%, transparent)"{% endif %}>{{ '%.2f' % v if v is not none else '—' }}</td>{% endfor %}</tr>{% endfor %}</tbody>
-  </table>
+  <div class="panel-head"><h3 data-i18n="hrm.perf.rep.heat">Average mark of each criterion in every department</h3></div>
+  <div class="panel-pad" style="padding-bottom:0"><p class="muted" style="font-size:13.5px;margin:0"><span data-i18n="hrm.perf.rep.heat_hint">Every number is the average mark the department's employees got in that criterion. The stronger the colour, the higher it is. Press it to see each employee's mark. The marks are out of</span> {{ d.top }}.</p></div>
+  <div style="overflow-x:auto"><table class="tbl rep-heat">
+    <thead><tr><th data-i18n="hrm.perf.rep.criterion">Criterion</th>{% for g in c.depts %}<th class="num"><a href="{{ rep.to('report_criteria', q, dept=g.dept_id) }}">{{ rep.dept(g) }}</a></th>{% endfor %}<th class="num" data-i18n="hrm.perf.rep.every">Average of everybody</th></tr></thead>
+    <tbody>{% for x in marked %}<tr><td><b>{{ m.tx(x) }}</b></td>
+      {% for v in x.depts %}<td class="num"{% if v is not none %} style="background:color-mix(in srgb, #257de0 {{ (45 * (v - low) / ((high - low) or 1))|round|int }}%, transparent)"{% endif %}>{% if v is not none %}<a href="{{ rep.to('report_people', q, crit=x.id, dept=c.depts[loop.index0].dept_id, sort='mark_asc') }}">{{ '%.2f' % v }}</a>{% else %}—{% endif %}</td>{% endfor %}
+      <td class="num" style="padding:12px 10px"><b>{{ '%.2f' % x.every }}</b></td></tr>{% endfor %}</tbody>
+  </table></div>
 </div>
 {% endif %}{% endif %}
 </div>

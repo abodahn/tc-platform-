@@ -7,6 +7,7 @@ HR lane E — performance pages under /hr:
   /hr/perf/appraisals/<id>/sheet    one review as the factory's paper form, to read or print (whoever may open the review)
   /hr/perf/appraisals.csv           appraisal register (hrm_data_export, audited)
   /hr/perf/reports                  who is evaluated and who is not, by department and by who rates (.xlsx: hrm_data_export, audited)
+  /hr/perf/reports/people           the names behind any number of the reports (?show= &rating= &final= &at= &crit= &mark= &q= &sort=)
   /hr/perf/reports/curve            the bell curve of the results     /hr/perf/reports/criteria   the marks of every criterion
   /hr/perf/goals                    goals / KPIs across reviews, incl. the onboarding 3-month KPI plan
   /hr/perf/lifecycle [/<emp_id>]    probation -> confirmed -> appraisals -> changes timeline per employee
@@ -220,6 +221,13 @@ def appraisals_csv():
                     headers={"Content-Disposition": "attachment; filename=appraisals.csv"})
 
 
+def _sorts(user, cols):
+    """The choices of a "Sort by" list, {column: i18n key} -> [(value, words)]. In the reader's language: a data-i18n option holds one key only."""
+    from app.approvals.guide import t
+    lang = P._lang(user)
+    return [(f"{c}_{w}", f"{t(lang, k)} · {t(lang, 'hrm.perf.sort.' + w)}") for c, k in cols.items() for w in ("asc", "desc")]
+
+
 # ------------------------------------------------------------------------- reports
 def _report(page, d, **more):
     q = {"cycle": d["cycle"] and d["cycle"]["id"], "dept": d["dept"], "mgr": d["mgr"]}
@@ -230,14 +238,26 @@ def _report(page, d, **more):
 @login_required
 @permission_required(PV)
 def reports():
-    d, done = R.load(_u(), request.args), request.args.get("show") == "done"
+    d = R.load(_u(), request.args)
     if not d["cycle"]:
         return _report("who", d)
     by = lambda k: sorted(R.groups(d["rows"], k, d["top"]), key=lambda g: (-g["left"], g["dept_en"] or "", g["mgr_name"] or ""))
-    people = [r for r in d["rows"] if r["done"] == done]
-    cut = None if d["dept"] or d["mgr"] else R.SHOWN
-    return _report("who", d, st=R.stats(d["rows"], d["top"]), depts=by("dept_id"), raters=by("mgr_id"), done=done, people=people[:cut],
-                   more=cut and len(people) > cut, steps=[(s, n) for s in P.STATUSES if (n := sum(r["status"] == s for r in d["rows"]))])
+    return _report("who", d, st=R.stats(d["rows"], d["top"]), depts=by("dept_id"), raters=by("mgr_id"), LEFT=R.LEFT)
+
+
+@bp.route("/perf/reports/people")
+@login_required
+@permission_required(PV)
+def report_people():
+    user = _u()
+    d = R.people(user, request.args)
+    if not d["cycle"]:
+        return _report("people", d)
+    n, size, cols = len(d["people"]), R.PAGE, {**R.SORTS, **({"mark": "hrm.perf.rep.mark"} if d["crit"] else {})}
+    pages = max(1, -(-n // size))
+    p = min(max(1, request.args.get("page", 1, type=int)), pages)
+    return _report("people", d, people=d["people"][(p - 1) * size:p * size], pg={"p": p, "size": size, "n": n, "pages": pages, "name": "page"},
+                   sorts=_sorts(user, cols))
 
 
 @bp.route("/perf/reports/curve")

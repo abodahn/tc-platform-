@@ -155,6 +155,11 @@
     return s;
   }
   // A head's visible name: sr-only text ("Select all" over a tick box) is no label.
+  function headKey(th) {      // the words of a sortable head are on the link inside it
+    var a = th && (th.hasAttribute("data-i18n") ? th : th.querySelector("a[data-i18n]"));
+    return a ? a.getAttribute("data-i18n") : "";
+  }
+
   function headText(th) {
     if (!th) return "";
     if (th.hasAttribute("data-lv-label")) return th.getAttribute("data-lv-label");
@@ -329,7 +334,8 @@
         if (td === prim || td.hasAttribute("data-lv-tableonly") || !td.innerHTML.trim()) return;   // an empty cell is no fact
         var th = T.heads[j];
         var row = el("div");
-        var dt = el("dt", null, headText(th));
+        var dt = el("dt");
+        dt.append(label({ label: headText(th), i18n: headKey(th) }));
         var dd = el("dd");
         dd.innerHTML = td.innerHTML;
         row.append(dt, dd);
@@ -414,7 +420,7 @@
         store.set("lv:" + T.key + ":cols", JSON.stringify(T.hidden));
         applyCols(T);
       });
-      lab.append(cb, label({ label: headText(th), i18n: th.getAttribute("data-i18n") }));
+      lab.append(cb, label({ label: headText(th), i18n: headKey(th) }));
       box.append(lab);
     });
     var all = T.bar.querySelector("[data-lv-showall]");

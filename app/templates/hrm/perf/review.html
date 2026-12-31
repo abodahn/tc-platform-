@@ -62,7 +62,7 @@
   <div class="panel-head"><h3 data-i18n="hrm.perf.cycle.criteria">What the review rates</h3></div>
   <div class="panel-pad">
     {% for s in rv.scores %}
-    <div class="hre-row"><span class="t">{{ s.name }}<small>{{ s.weight }}%{% if s.description %} · {{ s.description|ut }}{% endif %}</small></span>
+    <div class="hre-row"><span class="t">{{ s.name }}<small><span data-i18n="hrm.perf.rep.weight">Weight in the appraisal:</span> {{ s.weight }}%{% if s.description %} · {{ s.description|ut }}{% endif %}</small></span>
       <span><small class="muted" data-i18n="hrm.perf.f.self_rating">Self</small><br>{{ m.scale_label(rv.scale, s.self_rating) }}</span>
       <span><small class="muted" data-i18n="hrm.perf.f.manager_rating">Manager</small><br>{{ m.scale_label(rv.scale, s.manager_rating) }}{% if s.note %}<small class="muted" style="display:block">{{ s.note|ut }}</small>{% endif %}</span></div>
     {% else %}{{ m.empty('hrm.perf.tpl.no_criteria', 'No criteria yet.') }}{% endfor %}

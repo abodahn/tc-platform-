@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% import "hrm/perf/_rep.html" as rep with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% from "hrm/time/_m.html" import pager with context %}
+{% block title %}Employees{% endblock %}
+{% set back_parent = url_for('hrm_perf.reports') %}
+{% block head %}{{ rep.style() }}{{ lv_head('hre-rep-people') }}{% endblock %}
+{% block content %}
+{#- what a number of a report added to the filters above: shown in words, and pressed to take it off -#}
+{% macro chip(key, label, drop) %}<a class="tag rep-chip" href="{{ rep.to('report_people', d.keep, **drop) }}"><span data-i18n="hrm.perf.rep.{{ key }}">{{ label }}</span>: <b>{{ caller() }}</b>
+  <span aria-hidden="true">✕</span><span class="sr-only" data-i18n="hrm.perf.rep.drop">Remove this filter</span></a>{% endmacro %}
+<div class="hre rep">
+{% call rep.head('people', d, q, 'Employees behind the numbers', 'Every number in the reports opens here with its names. Press a name to see the whole appraisal.') %}
+  <div class="field"><label for="f_s" data-i18n="hrm.perf.rep.state">Where the appraisal is</label>
+    <select id="f_s" name="show"><option value="" data-i18n="hrm.perf.all">All</option>
+      {% for s, label in [('done', 'Evaluated'), ('left', 'Not evaluated yet')] %}<option value="{{ s }}"{{ ' selected' if d.keep.show == s }} data-i18n="hrm.perf.rep.{{ s }}">{{ label }}</option>{% endfor %}
+      {% for s in d.states %}<option value="{{ s }}"{{ ' selected' if d.keep.show == s }} data-i18n="hrm.perf.rep.st.{{ s }}">{{ s|replace('_', ' ') }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f_q" data-i18n="hrm.perf.rep.find">Name or code</label><input id="f_q" name="q" value="{{ d.keep.q or '' }}"></div>
+  <div class="field"><label for="f_o" data-i18n="proc.flt.sort">Sort by</label>
+    <select id="f_o" name="sort" data-no-search><option value="" data-i18n="hrm.perf.rep.rater">Who evaluates</option>{% for v, label in sorts if v != 'mgr_asc' %}<option value="{{ v }}"{{ ' selected' if v == d.keep.sort }}>{{ label }}</option>{% endfor %}</select></div>
+  {% for k in ('rating', 'final', 'at', 'crit', 'mark') if d.keep[k] %}<input type="hidden" name="{{ k }}" value="{{ d.keep[k] }}">{% endfor %}
+{% endcall %}
+{% if d.cycle %}
+<div class="panel">
+  <div class="panel-head" style="flex-wrap:wrap;justify-content:flex-start;gap:8px 14px"><h3><bdi>{{ '{:,}'.format(pg.n) }}</bdi> <span data-i18n="hrm.perf.rep.emp">employees</span></h3>
+    {% if d.keep.rating %}{% call chip('rating', 'Rating', {'rating': none}) %}{{ m.scale_label(d.scale, d.keep.rating|int) }}{% endcall %}{% endif %}
+    {% if d.keep.final %}{% call chip('rating', 'Rating', {'final': none}) %}{% if d.keep.final == '1' %}<span data-i18n="hrm.perf.rep.confirmed">confirmed by HR</span>{% else %}<span data-i18n="hrm.perf.rep.unconfirmed">not confirmed yet</span>{% endif %}{% endcall %}{% endif %}
+    {% if d.keep.at %}{% call chip('pct', 'Result %', {'at': none}) %}<bdi dir="ltr">{{ d.keep.at }}–{{ d.keep.at|int + 5 }}%</bdi>{% endcall %}{% endif %}
+    {% if d.crit %}{% call chip('criterion', 'Criterion', {'crit': none, 'mark': none, 'sort': none if d.sort[0] == 'mark' else d.keep.sort}) %}{{ m.tx(d.crit) }}{% endcall %}{% endif %}
+    {% if d.keep.mark %}{% call chip('mark', 'Mark in the criterion', {'mark': none}) %}{{ m.scale_label(d.scale, d.keep.mark|int) }}{% endcall %}{% endif %}</div>
+  {{ lv_bar('hre-rep-people') }}
+  <table class="tbl" data-lv-key="hre-rep-people">
+    <thead><tr>{% for col, key, label, first, cls in [('employee', 'hrm.perf.f.employee', 'Employee', 'asc', ''), ('dept', 'hrm.perf.f.dept', 'Department', 'asc', ''), ('mgr', 'hrm.perf.rep.rater', 'Who evaluates', 'asc', ''),
+        ('mark', 'hrm.perf.rep.mark', 'Mark in the criterion', 'desc', ''), ('pct', 'hrm.perf.rep.pct', 'Result %', 'desc', 'num'), ('rating', 'hrm.perf.rep.rating', 'Rating', 'desc', ''),
+        ('state', 'hrm.perf.rep.state', 'Where the appraisal is', 'asc', ''), ('sent', 'hrm.perf.rep.sent_on', 'Sent on', 'desc', '')] if col != 'mark' or d.crit %}
+      {{ m.sorth('report_people', d.keep, d.sort, col, key, label, first, cls, col) }}{% endfor %}</tr></thead>
+    <tbody>{% for r in people %}{% set url = r.id and url_for('hrm_perf.review', rid=r.id) %}<tr{% if url %} data-lv-href="{{ url }}"{% endif %}>
+      <td data-lv-primary>{% if url %}<a href="{{ url }}">{{ m.nm(r) }}</a>{% else %}{{ m.nm(r) }}{% endif %} <bdi class="muted">{{ r.employee_code }}</bdi></td><td>{{ rep.dept(r) }}</td><td>{{ rep.mgr(r) }}</td>
+      {% if d.crit %}<td><b>{{ rep.word(d.scale, r.mark) }}</b></td>{% endif %}
+      <td class="num">{{ rep.pct(r.pct if r.done else none) }}</td>
+      <td>{% if r.done and r.rating %}{{ rep.word(d.scale, r.rating) }}{% if not r.final_rating %} <small class="muted" data-i18n="hrm.perf.rep.expected_s">(not confirmed yet)</small>{% endif %}{% else %}—{% endif %}</td>
+      <td>{{ rep.state(r.state) }}</td><td><bdi>{{ (r.manager_submitted_at or '—')[:10] if r.done else '—' }}</bdi></td></tr>
+    {% else %}<tr><td colspan="8">{{ m.empty('hrm.perf.rep.none_here', 'Nobody matches these filters.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{{ pager(pg) }}
+{% endif %}
+</div>
+{% endblock %}

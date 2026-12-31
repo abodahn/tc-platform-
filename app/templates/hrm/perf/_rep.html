@@ -1,4 +1,4 @@
-{#- What the three report pages share. {% import "hrm/perf/_rep.html" as rep with context %} -#}
+{#- What the report pages share. {% import "hrm/perf/_rep.html" as rep with context %} -#}
 {% import "hrm/perf/_m.html" as m with context %}
 
 {% macro style() %}{{ m.style() }}
@@ -6,7 +6,7 @@
   .rep { --r1: #84b9f3; --r2: #519ced; --r3: #257de0; --r4: #1b64be; --r5: #0e3d7e; }
   :root[data-theme="dark"] .rep { --r1: #1757ac; --r2: #2370cd; --r3: #338ced; --r4: #6aabf1; --r5: #b6d5f8; }
   .rep .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .rep .box { max-height: 440px; overflow: auto; }
+  .rep .box { max-height: 580px; overflow: auto; }
   .rep .box thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
   .rep-bar { display: flex; gap: 2px; height: 10px; min-width: 90px; border-radius: 4px; overflow: hidden; background: var(--line-2); }
   .rep-bar i { display: block; background: var(--r3); }
@@ -15,9 +15,38 @@
   .rep-key i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-inline-end: 6px; }
   .rep .chartbox { position: relative; height: 340px; }
   .rep .box a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--muted); }
-  .rep-heat td.num { min-width: 52px; }
+  .rep th.num { white-space: normal; vertical-align: bottom; }
+  .rep .hre-kpis { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .rep .hre-kpi small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .rep a.hre-kpi { color: inherit; text-decoration: none; }
+  .rep a.hre-kpi:hover, .rep a.hre-kpi:focus-visible, .rep-mark:hover, .rep-mark:focus-visible { border-color: var(--ink); }
+  .rep a.hre-kpi small, .rep-n { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--muted); }
+  .rep-n { display: inline-block; min-width: 32px; padding: 6px 0; color: inherit; font-weight: 600; }
+  .rep-how { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
+  .rep-steps { list-style: none; margin: 0; padding: 0; }
+  .rep-steps li { display: flex; justify-content: space-between; align-items: center; gap: 16px; border-top: 1px solid var(--line-2); min-height: 44px; }
+  .rep-steps li:first-child { border-top: 0; }
+  .rep-crit { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 12px 28px; padding: 18px 16px; border-top: 1px solid var(--line-2); }
+  .rep-crit h3 { margin: 0 0 4px; font-size: 16px; }
+  .rep-crit p { margin: 0 0 6px; font-size: 13.5px; }
+  .rep .big b { display: inline; font-size: 20px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .rep-marks { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; margin-top: 10px; }
+  .rep-mark { display: block; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-md); color: inherit; text-decoration: none; font-size: 13px; }
+  .rep-mark i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 5px; }
+  .rep-mark b { font-size: 16px; font-variant-numeric: tabular-nums; }
+  .rep-mark small { color: var(--muted); }
+  .rep-heat td.num { padding: 0; } .rep-heat td.num a { display: block; padding: 12px 10px; color: inherit; text-decoration: none; }
+  .rep-heat td.num a:hover, .rep-heat td.num a:focus-visible { text-decoration: underline; }
+  .rep-heat th.num { min-width: 78px; }
+  .rep-chip { color: inherit; text-decoration: none; min-height: 32px; }
+  @media (max-width: 760px) { .rep-crit { grid-template-columns: 1fr; }
+    /* a wide table moves sideways under its first column: the numbers keep the name of their row */
+    .rep :is(.box, .rep-heat) tr > :first-child:not([colspan]) { position: sticky; inset-inline-start: 0; z-index: 2; background: var(--panel);
+      white-space: normal; min-width: 110px; max-width: 130px; overflow-wrap: anywhere; }
+    .rep :is(.box, .rep-heat) thead tr > th:first-child:not([colspan]) { z-index: 3; }
+    .rep .tbl-hint.more-start { -webkit-mask-image: none !important; mask-image: none !important; } }    /* its fade would fall on those names */
   .rep-print { display: none; }
-  @media print { .rep form, .rep .hre-tabs:not(.rep-people), .rep-people a:not(.on), .hr-desk { display: none !important; }
+  @media print { .rep form, .rep .hre-tabs, .rep-how, .hr-desk { display: none !important; }
     .rep .box { max-height: none; overflow: visible; } .rep-print { display: block; } }
 </style>
 {% endmacro %}
@@ -25,31 +54,40 @@
 {% macro to(ep, q) %}{{ url_for('hrm_perf.' ~ ep, **dict(q, **kwargs)) }}{% endmacro %}
 {% macro pct(v) %}{% if v is none %}—{% else %}<bdi dir="ltr">{{ '%.1f' % v }}%</bdi>{% endif %}{% endmacro %}
 {% macro n(v) %}<bdi>{{ '{:,}'.format(v) }}</bdi>{% endmacro %}
-{% macro dept(g) %}{{ m.tx(g, 'dept') or g.department or '—' }}{% endmacro %}
-{% macro mgr(g) %}{% if g.mgr_id %}{{ m.nm({'employee_name': g.mgr_name, 'name_ar': g.mgr_ar}) }} <bdi class="muted">{{ g.mgr_code }}</bdi>{% else %}<span data-i18n="hrm.perf.rep.no_rater">No manager on the file</span>{% endif %}{% endmacro %}
+{% macro dept(g) %}{% set v = g['dept_' ~ m.lang] or g.dept_en or g.department %}{% if v %}{{ v }}{% else %}<span data-i18n="mrep.no_dept">No department</span>{% endif %}{% endmacro %}
+{#- 5 · Excellent: the rating without what stands in brackets after it; the key above or the title has the whole of it -#}
+{% macro word(scale, v) %}{{ m.scale_label(scale, v).split(' (')[0] }}{% endmacro %}
+{#- a number that opens the names behind it: the page's filters and what the number counts -#}
+{% macro who(v, q) %}{% if v %}<a class="rep-n" href="{{ to('report_people', q, **kwargs) }}">{{ n(v) }}</a>{% else %}<span class="muted">0</span>{% endif %}{% endmacro %}
+{% macro how() %}<p class="rep-how" data-i18n="hrm.perf.rep.how">Press any number to see the names behind it. Press the name of a department or of whoever evaluates to see this page for them alone.</p>{% endmacro %}
+{% macro state(s) %}<span data-i18n="hrm.perf.rep.st.{{ s }}">{{ s|replace('_', ' ') }}</span>{% endmacro %}
+{% macro mgr(g) %}{% if g.mgr_id > 0 %}{{ m.nm({'employee_name': g.mgr_name, 'name_ar': g.mgr_ar}) }} <bdi class="muted">{{ g.mgr_code }}</bdi>{% else %}<span data-i18n="hrm.perf.rep.no_rater">No manager on the file</span>{% endif %}{% endmacro %}
 
-{#- title, tabs, the cycle and the department; everything below follows them -#}
+{#- title, tabs, the cycle, the department and who evaluates; everything below follows them. {% call %} adds fields. -#}
 {% macro head(cur, d, q, title, sub) %}
 <div class="page-head"><div>
   <div class="eyebrow" data-i18n="hrm.perf.nav.reports">Appraisal reports</div>
   <h1 data-i18n="hrm.perf.rep.{{ cur }}.title">{{ title }}</h1>
   <div class="sub" data-i18n="hrm.perf.rep.{{ cur }}.sub">{{ sub }}</div>
 </div>
-  {% if d.cycle and can('hrm_data_export') %}<a class="btn btn-ghost btn-sm" data-file-download href="{{ to('reports_xlsx', q) }}" data-i18n="hrm.perf.rep.xlsx">Download Excel</a>{% endif %}
+  {% if d.cycle and can('hrm_data_export') %}<a class="btn btn-ghost btn-sm" data-file-download href="{{ to('reports_xlsx', d.keep or q) }}" data-i18n="hrm.perf.rep.xlsx">Download Excel</a>{% endif %}
 </div>
 <nav class="hre-tabs" aria-label="Appraisal reports" data-i18n-title="hrm.perf.nav.reports">
-  {% for key, ep, label in [('who', 'reports', 'Who is evaluated'), ('curve', 'report_curve', 'Bell curve'), ('criteria', 'report_criteria', 'Criteria')] %}
+  {% for key, ep, label in [('who', 'reports', 'Who is evaluated'), ('curve', 'report_curve', 'Bell curve'), ('criteria', 'report_criteria', 'Criteria'), ('people', 'report_people', 'Employees')] %}
   <a href="{{ to(ep, q) }}"{% if key == cur %} class="on" aria-current="page"{% endif %} data-i18n="hrm.perf.rep.{{ key }}.tab">{{ label }}</a>{% endfor %}
 </nav>
-{% if d.cycle %}{% set show = 'done' if cur == 'who' and request.args.get('show') == 'done' else none %}
-<p class="rep-print"><b>{{ d.cycle.ref }} · {{ d.cycle.name }}</b>{% for x in d.depts if x.dept_id == d.dept %} · {{ dept(x) }}{% endfor %}</p>
-<form method="get" class="hre-form" style="margin-bottom:12px">{% if show %}<input type="hidden" name="show" value="done">{% endif %}
+{% if d.cycle %}
+<p class="rep-print"><b>{{ d.cycle.ref }} · {{ d.cycle.name }}</b>{% for x in d.depts if x.dept_id == d.dept %} · {{ dept(x) }}{% endfor %}{% for x in d.raters if x.mgr_id == d.mgr %} · {{ mgr(x) }}{% endfor %}
+  {% if d.keep and d.keep.show %} · {% if d.keep.show in ('done', 'left') %}<span data-i18n="hrm.perf.rep.{{ d.keep.show }}">{{ d.keep.show }}</span>{% else %}{{ state(d.keep.show) }}{% endif %}{% endif %}{% if d.keep and d.keep.q %} · {{ d.keep.q }}{% endif %}</p>
+<form method="get" class="hre-form" style="margin-bottom:12px">
   <div class="field"><label for="f_c" data-i18n="hrm.perf.f.cycle">Cycle</label>
     <select id="f_c" name="cycle">{% for c in d.cycles %}<option value="{{ c.id }}"{{ ' selected' if c.id == d.cycle.id }}>{{ c.ref }} · {{ c.name }}</option>{% endfor %}</select></div>
   <div class="field"><label for="f_d" data-i18n="hrm.perf.f.dept">Department</label>
-    <select id="f_d" name="dept"><option value="" data-i18n="hrm.perf.all">All</option>{% for x in d.depts %}<option value="{{ x.dept_id }}"{{ ' selected' if x.dept_id == d.dept }}>{{ dept(x) }}</option>{% endfor %}</select></div>
+    <select id="f_d" name="dept"><option value="" data-i18n="hrm.perf.all">All</option>{% for x in d.depts %}<option value="{{ x.dept_id }}"{{ ' selected' if x.dept_id == d.dept }}{% if x.dept_id == -1 %} data-i18n="mrep.no_dept">No department{% else %}>{{ dept(x) }}{% endif %}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f_m" data-i18n="hrm.perf.rep.rater">Who evaluates</label>
+    <select id="f_m" name="mgr"><option value="" data-i18n="hrm.perf.all">All</option>{% for x in d.raters %}<option value="{{ x.mgr_id }}"{{ ' selected' if x.mgr_id == d.mgr }}{% if x.mgr_id == -1 %} data-i18n="hrm.perf.rep.no_rater">No manager on the file{% else %}>{{ (m.lang == 'ar' and x.mgr_ar) or x.mgr_name }} {{ x.mgr_code }}{% endif %}</option>{% endfor %}</select></div>
+  {{ caller() if caller }}
   <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.show">Show</button></div>
 </form>
-{% if d.mgr and d.rows %}<p class="hre-note"><span data-i18n="hrm.perf.rep.only">Only the people rated by</span> <b>{{ mgr(d.rows[0]) }}</b> · <a href="{{ to(request.endpoint.split('.')[1], q, mgr=none, show=show) }}" data-i18n="hrm.perf.rep.everybody">Show everybody</a></p>{% endif %}
 {% else %}<div class="panel panel-pad">{{ m.empty('hrm.perf.rep.none', 'No appraisal cycle has been launched yet.') }}</div>{% endif %}
 {% endmacro %}

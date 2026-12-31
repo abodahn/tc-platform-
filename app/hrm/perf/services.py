@@ -875,6 +875,12 @@ def open_steps(conn, rv):
                                                 "status='open'", (rv["wf_instance_id"],))]
 
 
+def sort_of(f, cols):
+    """?sort= -> (column, 'asc' or 'desc'), or ('', '') = as it comes."""
+    col, _, way = (f.get("sort") or "").partition("_")
+    return (col, way) if col in cols and way in ("asc", "desc") else ("", "")
+
+
 def reviews_list(user, f, limit=500):
     conn = get_db()
     try:

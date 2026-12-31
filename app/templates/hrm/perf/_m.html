@@ -33,6 +33,12 @@
   .hre-tl li:last-child { border-bottom: 0; }
   .hre-tl .d { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13.5px; }
   .hre-sec { margin-top: 16px; }
+  .hre-sort { color: inherit; text-decoration: none; white-space: nowrap; }
+  .hre-sort:hover, .hre-sort:focus-visible { text-decoration: underline; }
+  th[aria-sort] .hre-sort { color: var(--ink); }
+  .hre-sort::after { content: " \2195"; opacity: .45; }
+  th[aria-sort="ascending"] .hre-sort::after { content: " \2191"; opacity: 1; }
+  th[aria-sort="descending"] .hre-sort::after { content: " \2193"; opacity: 1; }
   .hre-ok { color: var(--ok); } .hre-bad { color: var(--crit); } .hre-warn { color: var(--warn); }
   .hre-matrix { overflow-x: auto; }
   @media (max-width: 760px) {
@@ -50,6 +56,13 @@
 
 {#- a person's name for the reader: in Arabic for one who reads Arabic, when the file has it -#}
 {% macro nm(r) %}<bdi{% if r.name_ar %} data-loc-en="{{ r.employee_name }}" data-loc-ar="{{ r.name_ar }}" data-loc-tr="{{ r.employee_name }}"{% endif %}>{{ r.employee_name or '' }}</bdi>{% endmacro %}
+
+{#- A column title that sorts the list; a second press turns the order round. `keep` = the page's filters. On a phone the titles are hidden:
+    the page needs a "Sort by" list too. `id` = a fixed name for the column picker, for a table whose columns come and go. -#}
+{% macro sorth(ep, keep, sort, col, key, label, first='asc', cls='', id='') -%}
+  {%- set way = sort[1] if sort[0] == col else '' -%}
+  <th{% if id %} data-lv-col="{{ id }}"{% endif %}{% if cls %} class="{{ cls }}"{% endif %}{% if way %} aria-sort="{{ way }}ending"{% endif %}><a class="hre-sort" href="{{ url_for('hrm_perf.' ~ ep, **dict(keep, sort=col ~ '_' ~ ({'asc': 'desc', 'desc': 'asc'}[way] if way else first))) }}" data-i18n="{{ key }}">{{ label }}</a></th>
+{%- endmacro %}
 
 {#- a status value as a tag; ns = perf | learn -#}
 {% macro st(v, ns='perf') -%}

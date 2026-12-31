@@ -52,7 +52,7 @@ def run():
                 ss["uid"], ss["ep"], ss["_csrf_token"] = uid[un], 0, "tok"
             return cl
 
-        pages = ("/hr/perf/reports", "/hr/perf/reports?show=done", "/hr/perf/reports/curve", "/hr/perf/reports/criteria")
+        pages = ("/hr/perf/reports", "/hr/perf/reports/people", "/hr/perf/reports/curve", "/hr/perf/reports/criteria")
         codes = lambda un, *more: [client(un).get(u).status_code for u in pages + more]
         check("before any cycle: the pages open, there is nothing to download", codes("p.adm", "/hr/perf/reports.xlsx") == [200] * 4 + [404])
 
@@ -72,7 +72,7 @@ def run():
         d = R.load(U("p.adm"), {})
         st = R.stats(d["rows"], d["top"])
         check("evaluated = sent; saved, sent back and untouched are not; a cancelled one is nowhere",
-              [st[k] for k in ("total", "done", "left", "saved", "back", "share")] == [7, 4, 3, 1, 1, 57.1], st)
+              ([st[k] for k in ("total", "done", "left", "share")], [st["states"].get(k) for k in ("new", "saved", "back")]) == ([7, 4, 3, 57.1], [1, 1, 1]) and sum(st["states"].values()) == 7, st)
         check("people in no open cycle are counted, the cancelled one with them", d["outside"] == sql("SELECT COUNT(*) AS n FROM prob_employees")[0]["n"] - 7, d["outside"])
         by = {k: {x[n]: (x["total"], x["done"]) for x in R.groups(d["rows"], k, 5)} for k, n in (("dept_id", "dept_en"), ("mgr_id", "mgr_code"))}
         check("by department and by who rates", by == {"dept_id": {"Demo RA": (5, 3), "Demo RB": (2, 1)}, "mgr_id": {"S-1": (5, 3), "S-2": (2, 1)}}, by)
@@ -82,9 +82,6 @@ def run():
         both = R.load(U("p.adm"), {"dept": str(dept["RB"])}), R.load(U("p.adm"), {"dept": "99999", "mgr": "99999"})
         check("the average of everybody stays that under a filter; a filter with nobody in this cycle is dropped", [(x["mean"], len(x["rows"]), x["dept"], x["mgr"]) for x in both] ==
               [(70.0, 2, dept["RB"], None), (70.0, 7, None, None)], both[1]["dept"])
-        page, sent = (client("p.adm").get(u).get_data(as_text=True).split('id="people"')[1] for u in pages[:2])
-        check("the two lists", [c for c in rid if f">{c}<" in page] == ["A-4", "A-5", "B-2"] and [c for c in rid if f">{c}<" in sent] == ["A-1", "A-2", "A-3", "B-1"])
-        check("a link on the list of the evaluated stays on that list", f"dept={dept['RA']}&amp;show=done" in client("p.adm").get(pages[1]).get_data(as_text=True))
         check("one person left never shows as 100%", R.stats([dict(d["rows"][0], done=i > 0) for i in range(5000)], 5)["share"] == 99.9)
 
         # ---- the curve --------------------------------------------------------------------
@@ -94,6 +91,8 @@ def run():
         check("the normal curve is highest at the average and never more than the people", max(bars, key=lambda b: b["bell"])["from"] in (65, 70) and 3 < sum(b["bell"] for b in bars) <= 4)
         check("ratings worked out from the %", st["counts"] == {1: 0, 2: 1, 3: 1, 4: 1, 5: 1} and st["final"] == 0, st["counts"])
         sql("UPDATE hrm_appr_reviews SET final_rating=5 WHERE id=?", rid["A-2"])
+        check("a rating sent back to HR is not final until they confirm it again", R.stats(R.load(U("p.adm"), {})["rows"], 5)["final"] == 0)
+        sql("UPDATE hrm_appr_reviews SET status='pending_signoff' WHERE id=?", rid["A-2"])
         st = R.stats(R.load(U("p.adm"), {})["rows"], 5)
         check("HR's final rating wins over it", st["counts"] == {1: 0, 2: 1, 3: 1, 4: 0, 5: 2} and st["final"] == 1, st["counts"])
         one = [r for r in d["rows"] if r["employee_code"] == "A-1"]
@@ -102,13 +101,88 @@ def run():
         # ---- the criteria -----------------------------------------------------------------
         c = R.criteria(U("p.adm"), d)
         check("every criterion of the form with its marks; what is not sent does not count",
-              len(c["items"]) == len(crit) and all((x["n"], x["mean"], x["counts"]) == (4, 3.5, {1: 0, 2: 1, 3: 1, 4: 1, 5: 1}) for x in c["items"]), c["items"][0])
+              len(c["items"]) == len(crit) and all((x["n"], x["mean"], x["every"], x["counts"]) == (4, 3.5, 3.5, {1: 0, 2: 1, 3: 1, 4: 1, 5: 1}) for x in c["items"]), c["items"][0])
         about = sql("SELECT description, description_ar FROM hrm_appr_criteria WHERE id=?", crit[0])[0]
         page = client("p.adm").get(pages[3]).get_data(as_text=True)
         check("an English reader gets the English explanation of a criterion", html.escape(about["description"], quote=False)[:40] in page and about["description_ar"][:40] not in page)
-        check("and by department", {x["dept_en"]: set(x["means"]) for x in c["depts"]} == {"Demo RA": {4.0}, "Demo RB": {2.0}}, c["depts"])
+        check("and by department", [x["dept_en"] for x in c["depts"]] == ["Demo RA", "Demo RB"] and all(x["depts"] == [4.0, 2.0] for x in c["items"]), c["depts"])
+        one_rater = R.criteria(U("p.adm"), R.load(U("p.adm"), {"mgr": str(emp["S-2"])}))["items"][0]
+        check("under a filter the average of everybody stays beside it", (one_rater["n"], one_rater["mean"], one_rater["every"]) == (1, 2.0, 3.5), one_rater)
         far = R.criteria(U("p.far"), R.load(U("p.far"), {}))
         check("inside the user's department only", [x["dept_en"] for x in far["depts"]] == ["Demo RA"] and far["items"][0]["n"] == 3)
+
+        # ---- the names behind the numbers --------------------------------------------------
+        def who(un="p.adm", **f):
+            return [x["employee_code"] for x in R.people(U(un), {k: str(v) for k, v in f.items()})["people"]]
+        check("evaluated, not yet, and why not", (who(show="done"), who(show="left"), who(show="new"), who(show="saved"), who(show="back")) ==
+              (["A-1", "A-2", "A-3", "B-1"], ["A-4", "A-5", "B-2"], ["A-5"], ["A-4"], ["B-2"]))
+        d = R.load(U("p.adm"), {})
+        st = R.stats(d["rows"], 5)
+        check("every number of the reports opens exactly the people it counts",
+              all(len(who(show=k)) == n for k, n in st["states"].items()) and all(len(who(rating=v)) == n for v, n in st["counts"].items())
+              and all(len(who(at=b["from"])) == b["n"] for b in R.curve(d["rows"], st, 5)) and all(len(who(crit=c["id"], mark=v)) == n for c in R.criteria(U("p.adm"), d)["items"] for v, n in c["counts"].items())
+              and all(len(who(**{k: g[i]}, show=s)) == g[s] for k, i in (("dept", "dept_id"), ("mgr", "mgr_id")) for g in R.groups(d["rows"], i, 5) for s in ("done", "left")))
+        check("the ratings HR confirmed and those it did not", (len(who(final=1)), len(who(final=0))) == (st["final"], st["done"] - st["final"]) and st["final"] == 1)
+        out = R.load(U("p.adm"), {})["outside"]
+        check("people in no open cycle open too, though they have no appraisal; HR of one department gets its own only", len(who(show="outside")) == out > 0 and "B-3" in who(show="outside")
+              and who("p.far", show="outside") == [] and who(show="outside", dept=dept["RB"]) == ["B-3"] and who(show="outside", done=1, rating=5) == [])
+        page = client("p.adm").get(f"{pages[1]}?show=outside&sort=state_asc").get_data(as_text=True)
+        check("their page opens, with names and no link to an appraisal", ">B-3<" in page and "/hr/perf/appraisals/" not in page and client("p.hrm").get("/hr/perf/reports.xlsx?show=outside").status_code == 200)
+        page = client("p.adm").get(f"{pages[1]}?show=shared").get_data(as_text=True)
+        check("a state nobody is in stays chosen in the list", who(show="shared") == [] and '<option value="shared" selected' in page)
+        offered = lambda **f: R.people(U("p.adm"), {k: str(v) for k, v in f.items()})["states"]
+        check("the way back from those in no open cycle, and to them from one department", offered(show="outside") == offered() and {"new", "saved", "back", "outside"} <= set(offered())
+              and "outside" in offered(dept=dept["RB"]), offered())
+        sql("UPDATE users SET scope_department='Demo RB' WHERE id=?", uid["p.far"])
+        sql("UPDATE hrm_appr_reviews SET status='cancelled' WHERE id IN (?,?)", rid["B-1"], rid["B-2"])
+        page = client("p.far").get(pages[0]).get_data(as_text=True)
+        check("HR with nobody in the cycle still sees who is in none", 'data-i18n="hrm.perf.rep.nopeople"' in page and "show=outside" in page)
+        sql("UPDATE hrm_appr_reviews SET status=? WHERE id=?", next(r["status"] for r in d["rows"] if r["id"] == rid["B-1"]), rid["B-1"])
+        sql("UPDATE hrm_appr_reviews SET status='manager_review' WHERE id=?", rid["B-2"])
+        sql("UPDATE users SET scope_department='Demo RA' WHERE id=?", uid["p.far"])
+        check("the marks of one criterion: of evaluated people only, never those of a draft", who(crit=crit[0]) == ["A-1", "A-2", "A-3", "B-1"] and who(crit=crit[0], mark=1) == [])
+        check("in the order asked for, the empty ones last both ways", (who(sort="pct_desc")[:4], who(sort="pct_asc")[:4], who(crit=crit[0], sort="mark_asc")) ==
+              (["A-1", "A-2", "A-3", "B-1"], ["B-1", "A-3", "A-2", "A-1"], ["B-1", "A-3", "A-2", "A-1"]))
+        check("by name or code, every word of it", (who(q="demo a-1"), who(q="تجربة B-2"), who(q="nobody")) == (["A-1"], ["B-2"], []))
+        check("what means nothing narrows nothing", who(show="x", rating="9", at="7", crit="99999", mark="1", sort="mark_asc") == who())
+        check("HR of one department gets no name of another", who("p.far") == who("p.far", dept=dept["RB"]) == [f"A-{i}" for i in range(1, 6)] and who("p.far", crit=crit[0], mark=2) == [])
+        sql("UPDATE hrm_appr_reviews SET manager_employee_id=NULL WHERE id=?", rid["A-5"])
+        check("somebody with no manager on the file is a group of its own that opens", who(mgr=-1) == ["A-5"] and "mgr=-1" in client("p.adm").get(pages[0]).get_data(as_text=True) and client("p.adm").get(pages[1] + "?mgr=-1").status_code == 200)
+        sql("UPDATE prob_employees SET dept_id=NULL, department=NULL WHERE id=?", emp["A-5"])
+        texts = [client("p.adm").get(u).get_data(as_text=True) for u in (pages[0], pages[1] + "?dept=-1", pages[2], pages[3])]
+        check("no department on the file has words of its own too, in the tables and in the filters", who(dept=-1) == ["A-5"] and not any(">None" in x for x in texts)
+              and all('data-i18n="mrep.no_dept"' in x and 'data-i18n="hrm.perf.rep.no_rater"' in x for x in texts), [x.count(">None") for x in texts])
+        sql("UPDATE prob_employees SET dept_id=?, department='Demo RA' WHERE id=?", dept["RA"], emp["A-5"])
+        sql("UPDATE hrm_appr_reviews SET manager_employee_id=? WHERE id=?", emp["S-1"], rid["A-5"])
+
+        # HR reads their own appraisal as an employee: its result is nowhere until it is shared with them
+        sql("UPDATE prob_employees SET user_id=? WHERE id=?", uid["p.far"], emp["A-1"])
+        sql("UPDATE users SET hrm_link_verified=1 WHERE id=?", uid["p.far"])
+        mine = lambda: next(r for r in R.people(U("p.far"), {"q": "A-1"})["people"])
+        d = R.load(U("p.far"), {})
+        st = R.stats(d["rows"], 5)
+        check("one's own result waits until it is shared", (mine()["pct"], mine()["rating"]) == (None, None) and who("p.far", show="done") == ["A-1", "A-2", "A-3"]
+              and who("p.far", crit=crit[0]) == ["A-2", "A-3"], who("p.far", crit=crit[0]))
+        check("and no number gives it away: each still opens the people it counts", (st["done"], st["n"], st["counts"][5]) == (3, 2, 1) and R.criteria(U("p.far"), d)["items"][0]["counts"] == {1: 0, 2: 0, 3: 1, 4: 1, 5: 0}
+              and all(len(who("p.far", rating=v)) == n for v, n in st["counts"].items()) and who("p.adm", crit=crit[0], mark=5) == ["A-1"], st)
+        check("the pages open for them, with no result beside their name", codes("p.far", f"{pages[1]}?crit={crit[0]}") == [200] * 5 and ">100.0%<" not in client("p.far").get(pages[1]).get_data(as_text=True))
+        was = sql("SELECT status FROM hrm_appr_reviews WHERE id=?", rid["A-1"])[0]["status"]
+        sql("UPDATE hrm_appr_reviews SET status='shared' WHERE id=?", rid["A-1"])
+        check("once shared, they see it like the others", mine()["pct"] == 100 and who("p.far", crit=crit[0], mark=5) == ["A-1"])
+        sql("UPDATE hrm_appr_reviews SET status=? WHERE id=?", was, rid["A-1"])
+        sql("UPDATE prob_employees SET user_id=NULL WHERE id=?", emp["A-1"])
+        page = client("p.adm").get(f"{pages[1]}?crit={crit[0]}&mark=5&sort=pct_desc").get_data(as_text=True)
+        with app.test_request_context():
+            from flask import url_for
+            link, off = url_for("hrm_perf.review", rid=rid["A-1"]), html.escape(url_for("hrm_perf.report_people", cycle=cid, crit=crit[0], sort="pct_desc"))
+        check("the page: the names, the way to their appraisal, and the filter to take off", [c for c in rid if f">{c}<" in page] == ["A-1"] and f'href="{link}"' in page
+              and f'name="crit" value="{crit[0]}"' in page and f'class="tag rep-chip" href="{off}"' in page, off)
+        page = client("p.adm").get(pages[2]).get_data(as_text=True)
+        check("a column of the chart opens the people in it", f'"/hr/perf/reports/people?cycle={cid}\\u0026at=60"' in page and page.count("\\u0026at=") == 4)
+        size, R.PAGE = R.PAGE, 3
+        two = [client("p.adm").get(f"{pages[1]}?page={n}").get_data(as_text=True) for n in (1, 2, 99)]
+        R.PAGE = size
+        check("page by page, nobody twice and nobody missing", [[c for c in rid if f">{c}<" in x] for x in two] == [["A-1", "A-2", "A-3"], ["A-4", "A-5", "B-1"], ["B-2"]])
 
         # ---- who may open them ------------------------------------------------------------
         check("the admin and HR open every page", codes("p.adm", "/hr/perf/reports.xlsx") == [200] * 5 and codes("p.od") == [200] * 4)
@@ -121,7 +195,9 @@ def run():
         rows = list(load_workbook(io.BytesIO(r.data)).active.iter_rows(values_only=True))
         check("Excel: a head and the people of the filter, evaluated or not", [(x[0], x[6], x[9]) for x in rows[1:]] ==
               [("A-1", "Yes", 100), ("A-2", "Yes", 80), ("A-3", "Yes", 60), ("A-4", "No", None), ("A-5", "No", None)], rows)
-        check("and it is written down", sql("SELECT detail FROM audit_logs WHERE action='hrm_data_export' ORDER BY id DESC")[0]["detail"].endswith("rows=5"))
+        rows = list(load_workbook(io.BytesIO(client("p.hrm").get(f"/hr/perf/reports.xlsx?crit={crit[0]}&mark=2").data)).active.iter_rows(values_only=True))
+        check("the Excel of a list of names has those names and their mark", [(x[0], x[-1]) for x in rows[1:]] == [("B-1", 2)] and rows[0][-1] == R.people(U("p.adm"), {"crit": crit[0]})["crit"]["name_en"], rows)
+        check("and it is written down", sql("SELECT detail FROM audit_logs WHERE action='hrm_data_export' ORDER BY id DESC")[0]["detail"].endswith("rows=1"))
 
     print(f"\n{'ALL GREEN' if not FAIL else str(len(FAIL)) + ' FAILED'}")
     return not FAIL

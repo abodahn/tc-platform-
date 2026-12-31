@@ -5,60 +5,45 @@
 {% set back_parent = url_for('hrm_perf.overview') %}
 {% block head %}{{ rep.style() }}{% endblock %}
 {% block content %}
+{% macro outside() %}{% if d.outside %}<p class="muted" style="margin:12px 0 0;font-size:13.5px">{{ rep.who(d.outside, q, show='outside') }} <span data-i18n="hrm.perf.rep.outside">active employees are in no open cycle, so nobody is asked to evaluate them.</span> <a href="{{ url_for('hrm_perf.cycles') }}" data-i18n="hrm.perf.tab.cycles">Cycles</a></p>{% endif %}{% endmacro %}
 <div class="hre rep">
 {{ rep.head('who', d, q, 'Who is evaluated and who is not', 'Evaluated means the manager has sent the appraisal, whatever step it is at after that.') }}
-{% if d.cycle %}
+{% if d.cycle and not st.total %}<div class="panel panel-pad">{{ m.empty('hrm.perf.rep.nopeople', 'You have nobody in this cycle.') }}{{ outside() }}</div>
+{% elif d.cycle %}
+{{ rep.how() }}
 <div class="hre-kpis">
-  <div class="hre-kpi"><b>{{ rep.n(st.total) }}</b><span data-i18n="hrm.perf.rep.people">People in the cycle</span></div>
-  <div class="hre-kpi"><b class="hre-ok">{{ rep.n(st.done) }}</b><span data-i18n="hrm.perf.rep.done">Evaluated</span></div>
-  <div class="hre-kpi"><b class="hre-bad">{{ rep.n(st.left) }}</b><span data-i18n="hrm.perf.rep.left">Not evaluated yet</span></div>
-  <div class="hre-kpi"><b>{{ rep.n(st.saved) }}</b><span data-i18n="hrm.perf.rep.saved">Saved but not sent</span></div>
-  <div class="hre-kpi"><b>{{ rep.n(st.back) }}</b><span data-i18n="hrm.perf.rep.back">Sent back to the manager</span></div>
+  {% for v, show, cls, key, label in [(st.total, none, '', 'people', 'Employees in the cycle'), (st.done, 'done', 'hre-ok', 'done', 'Evaluated'), (st.left, 'left', 'hre-bad', 'left', 'Not evaluated yet')] %}
+  <{% if v %}a href="{{ rep.to('report_people', q, show=show) }}"{% else %}div{% endif %} class="hre-kpi"><b class="{{ cls }}">{{ rep.n(v) }}</b><span data-i18n="hrm.perf.rep.{{ key }}">{{ label }}</span>
+    {% if v %}<small data-i18n="hrm.perf.rep.names">Show the names</small>{% endif %}</{{ 'a' if v else 'div' }}>{% endfor %}
 </div>
 <div class="panel panel-pad" style="margin-bottom:16px">
-  <p style="margin:0 0 8px"><b style="font-size:20px">{{ rep.pct(st.share) }}</b> <span class="muted" data-i18n="hrm.perf.rep.share">of the people are evaluated</span></p>
+  <p style="margin:0 0 8px"><b style="font-size:20px">{{ rep.pct(st.share) }}</b> <span class="muted" data-i18n="hrm.perf.rep.share">of the employees are evaluated</span></p>
   <div class="rep-bar big" aria-hidden="true"><i style="width:{{ st.share }}%"></i></div>
-  {% if steps %}<p class="hre-acts" style="margin:12px 0 0"><span class="muted" data-i18n="hrm.perf.rep.steps">Where they are now:</span>
-    {% for s, n in steps %}<span>{{ m.st(s) }} <b>{{ rep.n(n) }}</b></span>{% endfor %}</p>{% endif %}
-  {% if d.outside %}<p class="muted" style="margin:12px 0 0;font-size:13.5px"><b>{{ rep.n(d.outside) }}</b> <span data-i18n="hrm.perf.rep.outside">active employees are in no open cycle, so nobody is asked to evaluate them.</span> <a href="{{ url_for('hrm_perf.cycles') }}" data-i18n="hrm.perf.tab.cycles">Cycles</a></p>{% endif %}
+  {{ outside() }}
 </div>
 
-{% macro table(rows, key, head_key, head, show) %}
+<div class="grid cols-2" style="margin-bottom:16px">
+  {% for left, key, label in [(true, 'why', 'Not evaluated yet: why'), (false, 'where', 'Evaluated: where the appraisal is now')] %}
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.perf.rep.{{ key }}">{{ label }}</h3></div>
+    <div class="panel-pad"><ul class="rep-steps">{% for s, v in st.states.items() if (s in LEFT) == left %}<li>{{ rep.state(s) }} {{ rep.who(v, q, show=s) }}</li>
+      {% else %}<li class="muted">{% if left %}<span data-i18n="hrm.perf.rep.everyone">Everybody has been evaluated.</span>{% else %}<span data-i18n="hrm.perf.rep.nobody">Nobody has been evaluated yet.</span>{% endif %}</li>{% endfor %}</ul></div></div>{% endfor %}
+</div>
+
+{% macro table(rows, col, key, head_key, head, show) %}
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="{{ key }}">{{ head }}</h3></div>
   <div class="box"><table class="tbl">
-    <thead><tr><th data-i18n="{{ head_key }}">{{ show }}</th><th class="num" data-i18n="hrm.perf.rep.all">All</th><th class="num" data-i18n="hrm.perf.rep.done">Evaluated</th>
-      <th class="num" data-i18n="hrm.perf.rep.left_s">Left</th><th>%</th></tr></thead>
-    <tbody>{% for g in rows %}<tr>
-      <td>{% if key == 'hrm.perf.rep.dept.by' %}{% if g.dept_id %}<a href="{{ rep.to('reports', q, dept=g.dept_id, show='done' if done else none) }}">{{ rep.dept(g) }}</a>{% else %}{{ rep.dept(g) }}{% endif %}
-          {% elif g.mgr_id %}<a href="{{ rep.to('reports', q, mgr=g.mgr_id, show='done' if done else none) }}">{{ rep.mgr(g) }}</a>{% else %}{{ rep.mgr(g) }}{% endif %}</td>
-      <td class="num">{{ rep.n(g.total) }}</td><td class="num">{{ rep.n(g.done) }}</td><td class="num">{% if g.left %}<b>{{ rep.n(g.left) }}</b>{% else %}0{% endif %}</td>
+    <thead><tr><th data-i18n="{{ head_key }}">{{ show }}</th><th class="num" data-i18n="hrm.perf.rep.people_n">Employees</th><th class="num" data-i18n="hrm.perf.rep.done">Evaluated</th>
+      <th class="num" data-i18n="hrm.perf.rep.left">Not evaluated yet</th><th data-i18n="hrm.perf.rep.share_s">Share evaluated</th></tr></thead>
+    <tbody>{% for g in rows %}{% set at = dict(q, **{col: g[col ~ '_id']}) %}<tr>
+      <td><a href="{{ rep.to('reports', at) }}">{{ rep.dept(g) if col == 'dept' else rep.mgr(g) }}</a></td>
+      <td class="num">{{ rep.who(g.total, at) }}</td><td class="num">{{ rep.who(g.done, at, show='done') }}</td><td class="num">{{ rep.who(g.left, at, show='left') }}</td>
       <td><div class="rep-bar" aria-hidden="true"><i style="width:{{ g.share }}%"></i></div><small>{{ rep.pct(g.share) }}</small></td></tr>{% endfor %}</tbody>
   </table></div>
 </div>
 {% endmacro %}
-<div class="grid cols-2">
-{{ table(depts, 'hrm.perf.rep.dept.by', 'hrm.perf.f.dept', 'By department', 'Department') }}
-{{ table(raters, 'hrm.perf.rep.mgr.by', 'hrm.perf.rep.rater', 'By who evaluates', 'Who evaluates') }}
-</div>
-
-<div class="panel hre-sec">
-  {#- not a class ending in "-tabs": _desk.html scrolls the page to the current link of those -#}
-  <nav class="hre-tabs rep-people" style="margin:0;padding-inline-start:16px" id="people">
-    <a href="{{ rep.to('reports', q) }}#people"{% if not done %} class="on" aria-current="true"{% endif %}><span data-i18n="hrm.perf.rep.left">Not evaluated yet</span>&nbsp;<bdi>({{ '{:,}'.format(st.left) }})</bdi></a>
-    <a href="{{ rep.to('reports', q, show='done') }}#people"{% if done %} class="on" aria-current="true"{% endif %}><span data-i18n="hrm.perf.rep.done">Evaluated</span>&nbsp;<bdi>({{ '{:,}'.format(st.done) }})</bdi></a>
-  </nav>
-  {% if more %}<p class="hre-note" style="margin:14px 16px"><span data-i18n="hrm.perf.rep.more">Only the first are shown here. Press a department or a name above to see all of its people. Shown:</span> <b><bdi>{{ people|length }}</bdi></b></p>{% endif %}
-  <table class="tbl">
-    <thead><tr><th data-i18n="hrm.perf.f.employee">Employee</th><th data-i18n="hrm.perf.f.dept">Department</th><th data-i18n="hrm.perf.rep.rater">Who evaluates</th>
-      {% if done %}<th class="num">%</th><th data-i18n="hrm.perf.rep.sent_on">Sent on</th>{% endif %}<th data-i18n="hrm.perf.f.status">Status</th></tr></thead>
-    <tbody>{% for r in people %}<tr>
-      <td><a href="{{ url_for('hrm_perf.review', rid=r.id) }}">{{ m.nm(r) }}</a> <bdi class="muted">{{ r.employee_code }}</bdi></td><td>{{ rep.dept(r) }}</td><td>{{ rep.mgr(r) }}</td>
-      {% if done %}<td class="num">{{ rep.pct(r.pct) }}</td><td><bdi>{{ (r.manager_submitted_at or '—')[:10] }}</bdi></td>{% endif %}
-      <td>{% if r.back or r.saved %}<span class="tag" data-i18n="hrm.perf.rep.{{ 'back' if r.back else 'saved' }}">{{ 'Sent back to the manager' if r.back else 'Saved but not sent' }}</span>{% else %}{{ m.st(r.status) }}{% endif %}</td></tr>
-    {% else %}<tr><td colspan="6">{% if not st.total %}{{ m.empty('hrm.perf.rep.nopeople', 'You have nobody in this cycle.') }}{% elif done %}{{ m.empty('hrm.perf.rep.nobody', 'Nobody has been evaluated yet.') }}{% else %}{{ m.empty('hrm.perf.rep.everyone', 'Everybody has been evaluated.') }}{% endif %}</td></tr>{% endfor %}</tbody>
-  </table>
-</div>
+{{ table(depts, 'dept', 'hrm.perf.rep.dept.by', 'hrm.perf.f.dept', 'By department', 'Department') }}
+<div class="hre-sec">{{ table(raters, 'mgr', 'hrm.perf.rep.mgr.by', 'hrm.perf.rep.rater', 'By who evaluates', 'Who evaluates') }}</div>
 {% endif %}
 </div>
 {% endblock %}
