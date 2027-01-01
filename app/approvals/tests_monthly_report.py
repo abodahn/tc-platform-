@@ -623,6 +623,7 @@ def main():
         conn.commit()
         ok("a price change moves the money reader's stamp only",
            stamp(cfo)[1]["stamp"] != j2["stamp"] and stamp(store)[1]["stamp"] == s2["stamp"])
+        pr("Cutting", "pending", 10, rdate=today)            # another department, whatever the running month is
         ok("the manager's stamp follows his departments only",
            stamp(mgr)[1]["stamp"] != MR.stamp(conn, cur, None, True))
         body = GET(cfo, "/procurement/monthly-report").get_data(as_text=True)
@@ -790,8 +791,9 @@ def main():
            and sum(MR.report(conn, "2026-%02d" % k)["totals"]["requests"] for k in range(1, 13))
            == MR.report(conn, "2026")["totals"]["requests"])
         al = MR.report(conn, "all")
-        ok("all months: 2025 + 2026, oldest data month .. this month",
-           al["totals"]["requests"] == y["totals"]["requests"] + MR.report(conn, "2026")["totals"]["requests"]
+        ok("all months: every year since 2025, oldest data month .. this month",
+           al["totals"]["requests"] == sum(MR.report(conn, str(k))["totals"]["requests"]
+                                           for k in range(2025, int(MR.current()[:4]) + 1))
            and al["by_month"][-1]["month"] == "2025-03" and al["by_month"][0]["month"] == MR.current()
            and al["span"] == ("2025-03", MR.current()), al["span"])
         qy = MR.report(conn, "2025", None, money=False)

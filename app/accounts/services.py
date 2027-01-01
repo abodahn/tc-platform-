@@ -24,6 +24,7 @@ from . import constants as C
 from . import emails
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[a-zA-Z]{2,}$")
+MAX_IDENT = 254         # the longest valid email; longer typed names are refused before they are stored
 MOBILE_RE = re.compile(r"^\+?[0-9][0-9\s\-()]{6,19}$")
 
 
@@ -428,6 +429,10 @@ def register(form):
     if pw_errs:
         errors["password"] = pw_errs[0]
 
+    for k, v in f.items():
+        if len(v) > MAX_IDENT:
+            errors.setdefault(k, "acc.err.fix_below")
+
     if errors:
         return False, errors, None
 
@@ -529,6 +534,8 @@ def verify_email(raw):
 def resend_verification(identifier):
     """Neutral. Rate-limited + cooldown. Re-issues + resends if a pending account matches."""
     ident = norm_email(identifier)
+    if len(ident) > MAX_IDENT:
+        return "neutral"
     ok_ip, _ = rate_check(f"resend:ip:{_client_ip()}", C.RESEND_MAX_PER_HOUR, 3600, 3600)
     ok_id, _ = rate_check(f"resend:{ident}", C.RESEND_MAX_PER_HOUR, 3600, 3600)
     if not (ok_ip and ok_id):
@@ -559,6 +566,8 @@ def forgot_password(identifier):
     """Always neutral. Rate-limited. Issues a reset token to an eligible LOCAL
     account; SSO accounts get a safe guidance email instead."""
     ident = norm_email(identifier)
+    if len(ident) > MAX_IDENT:
+        return  # neutral to the caller, and nothing stored
     ok_ip, _ = rate_check(f"forgot:ip:{_client_ip()}", get_int("forgot_max_per_hour", C.FORGOT_MAX_PER_HOUR) * 3, 3600, 1800)
     ok_id, _ = rate_check(f"forgot:{ident}", get_int("forgot_max_per_hour", C.FORGOT_MAX_PER_HOUR), 3600, 1800)
     audit(C.AuthEvent.FORGOT_REQUEST, target_ref=ident, result="requested")

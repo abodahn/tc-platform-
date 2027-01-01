@@ -427,7 +427,7 @@ def listing():
         remind = {}
     return render_template("approvals/list.html", active="proc_list",
                            remind=remind,
-                           f=f, keep=keep, depts=svc.list_departments(),
+                           f=f, keep=keep, depts=svc.list_request_departments(),
                            value_sort=svc.money_view(user) == "full",
                            filtered=any(f[k] for k in ("q", "dept", "priority", "date_from", "date_to",
                                                        "vendor", "cat", "cc", "kind", "committed", "cur", "quick")),

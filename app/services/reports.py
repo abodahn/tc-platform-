@@ -244,7 +244,7 @@ def _build_where(spec, args):
         op = f.get("op", "like")
         col = f["col"]
         if op == "like":
-            clauses.append(f"{col} LIKE ?")
+            clauses.append(f"LOWER({col}) LIKE LOWER(?)")   # PostgreSQL LIKE minds the case
             params.append(f"%{v}%")
         else:
             if f.get("type") == "date" and op == "<=" and len(v) == 10:

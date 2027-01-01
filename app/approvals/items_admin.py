@@ -56,7 +56,8 @@ def search_items(conn, q="", category="", active="1", limit=60, offset=0):
         args += [category, category]
     q = _clean(q, 80)
     if q:
-        where.append("(code LIKE ? OR name LIKE ?)")
+        # LOWER both sides: LIKE minds the case on PostgreSQL, not on SQLite
+        where.append("(LOWER(code) LIKE LOWER(?) OR LOWER(name) LIKE LOWER(?))")
         args += ["%" + q + "%", "%" + q + "%"]
     sql_where = (" WHERE " + " AND ".join(where)) if where else ""
     total = conn.execute("SELECT COUNT(*) AS n FROM proc_items" + sql_where,
@@ -67,7 +68,7 @@ def search_items(conn, q="", category="", active="1", limit=60, offset=0):
         "SELECT id, code, name, unit, category_code, category_name, cost_price, "
         "has_cost, source, active, updated_by, updated_at FROM proc_items"
         + sql_where +
-        " ORDER BY CASE WHEN code LIKE ? THEN 0 ELSE 1 END, code "
+        " ORDER BY CASE WHEN LOWER(code) LIKE LOWER(?) THEN 0 ELSE 1 END, code "
         "LIMIT ? OFFSET ?",
         args + [((q + "%") if q else ""), int(limit), int(offset)]).fetchall()
     return [dict(r) for r in rows], int(total)

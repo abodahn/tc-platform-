@@ -303,7 +303,7 @@ def _filter_clauses(spec, args):
         if not v:
             continue
         if f["op"] == "like":
-            clauses.append(f"{f['col']} LIKE ?")
+            clauses.append(f"LOWER({f['col']}) LIKE LOWER(?)")   # PostgreSQL LIKE minds the case
             params.append(f"%{v}%")
         else:
             clauses.append(f"{f['col']} {f['op']} ?")
@@ -708,7 +708,7 @@ def create_and_seed(conn):
     """Idempotent DDL. One statement, no seed. Safe to call at boot or never."""
     global _VIEWS_READY
     try:
-        conn.execute(_VIEWS_DDL)
+        conn.executescript(_VIEWS_DDL)       # only executescript translates AUTOINCREMENT
         conn.commit()
         _VIEWS_READY = True
     except Exception:                                    # noqa: BLE001

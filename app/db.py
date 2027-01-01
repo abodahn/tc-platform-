@@ -7,10 +7,12 @@ runtime by Config.DATABASE_URL. The rest of the codebase keeps using
 (placeholders, INSERT OR IGNORE, date()/datetime(), AUTOINCREMENT) and emulates
 sqlite3 behaviour (RETURNING-id lastrowid, hybrid index/key rows).
 """
+import logging
 import os
 import re
 import secrets
 import sqlite3
+import threading as _threading
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
 
@@ -139,6 +141,49 @@ def _translate_sql(sql):
     return sql, was_ignore
 
 
+_ADD_COLUMN = re.compile(r'\s*ALTER\s+TABLE\s+([\w."]+)\s+ADD\s+COLUMN\s+("?)(\w+)\2', re.I)
+
+
+def _refuse_existing_column(cur, sql):
+    """Answer a re-run ADD COLUMN from the catalogue. PostgreSQL takes its exclusive lock on
+    the table before it finds the column is there, so every restart queued all readers."""
+    m = _ADD_COLUMN.match(sql)
+    if not m:
+        return
+    table, quoted, column = m.groups()
+    cur.execute("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s) AND attname = %s "
+                "AND attnum > 0 AND NOT attisdropped", (table, column if quoted else column.lower()))
+    if cur.fetchone():
+        # still an error: callers run a one-time backfill only after a successful ALTER
+        from psycopg2.errors import DuplicateColumn
+        raise DuplicateColumn('column "%s" of relation "%s" already exists' % (column, table))
+
+
+_COLUMN_PROBE = re.compile(r"\s*SELECT\s+\w+\s+FROM\s+\w+\s+LIMIT\s+1\s*$", re.I)
+_BOOT = _threading.local()      # .report is set only while init_db() runs in this thread
+
+
+def _boot_failure(exc, sql=None):
+    """Log and count an error the schema bootstrap is about to swallow. Migrations rely on
+    "already exists" failing, so that one is not reported."""
+    report = getattr(_BOOT, "report", None)
+    if report is None or report["last"] is exc:     # outside init_db / noted one level down
+        return
+    if _is_pg():
+        from psycopg2 import InterfaceError, OperationalError, errors
+        if isinstance(exc, errors.UndefinedColumn) and _COLUMN_PROBE.match(sql or ""):
+            return                                  # a schema file asking "is the column there?"
+        if isinstance(exc, (errors.DuplicateColumn, errors.DuplicateTable, errors.DuplicateObject)):
+            return
+        if isinstance(exc, (OperationalError, InterfaceError)):     # lock timeout, deadlock, lost connection
+            report["retry"] = True
+    report["last"] = exc
+    report["failed"] += 1
+    logging.getLogger(__name__).warning(
+        "schema bootstrap: %s: %s%s", type(exc).__name__, (str(exc).splitlines() or [""])[0],
+        " [%s]" % " ".join(sql.split())[:160] if sql else "", exc_info=sql is None)
+
+
 class _PGRow(dict):
     """psycopg2 RealDictRow-like row that ALSO supports integer indexing."""
     def __getitem__(self, key):
@@ -202,7 +247,8 @@ def _pg_session_guards(raw):
     """Stop a statement from waiting on a lock forever.
 
     ALTER TABLE ... ADD COLUMN takes an ACCESS EXCLUSIVE lock, and PostgreSQL
-    waits for it INDEFINITELY by default. Render does zero-downtime deploys, so
+    waits for it INDEFINITELY by default (a column that is already there never
+    gets that far: see _refuse_existing_column). Render does zero-downtime deploys, so
     while a new instance boots the OLD one is still serving and holding
     transactions on those same tables. gunicorn runs with --preload, meaning
     create_app() -> init_db() -> the guarded ALTERs execute BEFORE the port is
@@ -211,8 +257,8 @@ def _pg_session_guards(raw):
     because nothing crashed — it was waiting.
 
     lock_timeout makes such a statement fail fast instead. Every migration site
-    already wraps its DDL in try/except + rollback and treats failure as
-    "already applied", so a timed-out ALTER is skipped and boot continues.
+    already wraps its DDL in try/except + rollback, so boot continues past a
+    timed-out ALTER; _boot_failure notes it and the bootstrap is run again.
 
     Deliberately NOT statement_timeout: that would also kill legitimate long
     reads (report exports), which is a different problem with a different answer.
@@ -270,8 +316,10 @@ class _PGConn:
                 returning = True
         cur = self._c.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         try:
+            _refuse_existing_column(cur, sql)
             cur.execute(sql2, params)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc, sql)
             # PostgreSQL aborts the whole transaction on any statement error:
             # every later statement fails with InFailedSqlTransaction until a
             # rollback. This codebase is full of "try the query, carry on if it
@@ -306,7 +354,11 @@ class _PGConn:
 
     def executescript(self, sql):
         cur = self._c.cursor()
-        cur.execute(translate_ddl(sql, "pg"))
+        try:
+            cur.execute(translate_ddl(sql, "pg"))
+        except Exception as exc:
+            _boot_failure(exc, sql)
+            raise
         return cur
 
     def commit(self):
@@ -355,8 +407,6 @@ _RESOLVED_PG_URL = None  # cached working URL once discovered (host probing is o
 # and dozens of calls per page, that dominated page latency in production.
 # The pool keeps warm connections; close() returns them (see _PGConn.close).
 # ---------------------------------------------------------------------------
-import threading as _threading
-
 import time as _time
 
 _PG_POOL = None
@@ -623,10 +673,6 @@ def pg_host_kind():
     if host.endswith("-postgres.render.com"):
         return "external"
     return "other"
-
-
-def utcnow():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def utcnow():
@@ -1180,8 +1226,12 @@ def widen_real_columns(conn):
 
 
 def init_db():
-    """Create tables and seed first-run data. Idempotent and non-destructive."""
+    """Create tables and seed first-run data. Idempotent and non-destructive.
+
+    Returns (failed, retry): how many steps failed and were skipped, and whether one of
+    them was a lock timeout or a lost connection, which running it again can fix."""
     conn = get_db()
+    report = _BOOT.report = {"failed": 0, "retry": False, "last": None}
     try:
         conn.executescript(SCHEMA)
         # Commit the schema NOW. On PostgreSQL the CREATE TABLEs above are still
@@ -1341,85 +1391,99 @@ def init_db():
         try:
             from app.services.garamento_kb import ensure_and_seed as _gm_kb_seed
             _gm_kb_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # Smart Factory (MES) — create + seed if empty (reuses production_lines)
         try:
             from app.smartfactory.schema import create_and_seed as _sf_create_and_seed
             _sf_create_and_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # AI Prediction & Intelligence Center — tables + demo data
         try:
             from app.intelligence.schema import create_and_seed as _ai_create_and_seed
             _ai_create_and_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # HR — Probation Management module — tables + default template + demo data
         try:
             from app.probation.schema import create_and_seed as _prob_create_and_seed
             _prob_create_and_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # Accounts (Auth & Account Management) — auth_* tables + settings + org options
         try:
             from app.accounts.schema import create_and_seed as _acc_create_and_seed
             _acc_create_and_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # Web Push — push_subscriptions, push_kv, notifications.push_claim
         try:
             from app.services.push import ensure_schema as _push_schema
             _push_schema(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # Error log — every 500 keeps a code the user can read off the screen
         try:
             from app.services.errlog import ensure_schema as _err_schema
             _err_schema(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # Live monitor — live_events, live_days
         try:
             from app.livemon import ensure_schema as _live_schema
             _live_schema(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # In-app calls — call_rooms, call_members, call_signals
         try:
             from app.calls.schema import ensure_schema as _calls_schema
             _calls_schema(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # Typed-text translation cache — ut_cache
         try:
             from app.ut.core import ensure_schema as _ut_schema
             _ut_schema(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # In-app chat — chat_threads, chat_members, chat_messages
         try:
             from app.chat.schema import ensure_schema as _chat_schema
             _chat_schema(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # Fingerprint sign-in — passkey_credentials
         try:
             from app.services.passkey import ensure_schema as _passkey_schema
             _passkey_schema(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # Compliance & social-audit — cmp_* tables + demo audits/CAPs/certificates
         try:
             from app.compliance.schema import create_and_seed as _cmp_create_and_seed
             _cmp_create_and_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # Orders + Time & Action — ord_* tables + demo orders/critical-path
         try:
             from app.orders.schema import create_and_seed as _ord_create_and_seed
             _ord_create_and_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # --- Manufacturing / supply-chain modules -------------------------
         # ORDER MATTERS: masters first (styles), then material, then the modules
@@ -1433,66 +1497,76 @@ def init_db():
             try:
                 _m = __import__(f"app.{_mod}.schema", fromlist=["create_and_seed"])
                 _m.create_and_seed(conn)
-            except Exception:
+            except Exception as exc:
+                _boot_failure(exc)
                 conn.rollback()
         # --- Garments IO: reads mes/quality/planning/people tables, so after them ---
         try:
             from app.gio.schema import create_and_seed as _gio_create_and_seed
             _gio_create_and_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # --- HR lane A: employee file / job change / exit tables (after app.hrm.schema) ---
         try:
             from app.hrm.core.schema import create_and_seed as _hra_create_and_seed
             _hra_create_and_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # --- end HR lane A ---
         try:            # end of service: settlement lines, payment record (after app.hrm.core.schema)
             from app.hrm.exit.schema import create_and_seed as _hrx_create_and_seed
             _hrx_create_and_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # ---- HR lane D: recruitment + onboarding tables (after app.hrm.schema) ----
         for _mod in ("app.hrm.recruit.schema", "app.hrm.onboard.schema"):
             try:
                 __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
-            except Exception:
+            except Exception as exc:
+                _boot_failure(exc)
                 conn.rollback()
         # ---- end lane D ----
         # --- HR lane E: performance + learning tables (after recruit: criteria may cite hrm_competencies) ---
         for _mod in ("app.hrm.perf.schema", "app.hrm.learn.schema"):
             try:
                 __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
-            except Exception:
+            except Exception as exc:
+                _boot_failure(exc)
                 conn.rollback()
         # --- end lane E ---
         # ---- HR lane F: compensation, benefits, expenses (after app.hrm.schema) ----
         for _mod in ("app.hrm.comp.schema", "app.hrm.benefits.schema", "app.hrm.expenses.schema"):
             try:
                 __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
-            except Exception:
+            except Exception as exc:
+                _boot_failure(exc)
                 conn.rollback()
         # ---- end lane F ----
         # ---- HR lane G: relations, safety, compliance checklist + ethics (after app.hrm.schema) ----
         for _mod in ("app.hrm.er.schema", "app.hrm.safety.schema", "app.hrm.compliance.schema"):
             try:
                 __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
-            except Exception:
+            except Exception as exc:
+                _boot_failure(exc)
                 conn.rollback()
         # ---- end lane G ----
         # ---- HR lane H: communication & engagement tables (after app.hrm.schema: uses hrm_settings) ----
         try:
             from app.hrm.engage.schema import create_and_seed as _hrh_create_and_seed
             _hrh_create_and_seed(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
         # ---- end lane H ----
         # ---- HR lane I: travel + HR admin tables (after app.hrm.schema) ----
         for _mod in ("app.hrm.travel.schema", "app.hrm.admin.schema"):
             try:
                 __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
-            except Exception:
+            except Exception as exc:
+                _boot_failure(exc)
                 conn.rollback()
         # ---- end lane I ----
         # PostgreSQL REAL is float4 (~7 significant digits): 500000.01 was stored as
@@ -1506,10 +1580,13 @@ def init_db():
         # can be stamped on any paper without each person drawing one manually.
         try:
             ensure_user_signatures(conn)
-        except Exception:
+        except Exception as exc:
+            _boot_failure(exc)
             conn.rollback()
     finally:
+        _BOOT.report = None
         conn.close()
+    return report["failed"], report["retry"]
 
 
 def log_audit(username, action, detail="", ip=""):

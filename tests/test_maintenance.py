@@ -133,6 +133,10 @@ def test_full_workflow_end_to_end(app_ctx):
     m1 = _machine("M-001")
     sp = _spare("SP-002")            # rotary hook, stock 8, criticality critical
     stock_before = sp["stock_qty"]
+    conn = get_db()
+    seed_tid = conn.execute("SELECT id FROM mnt_tickets WHERE ticket_no=?",
+                            (_open_ticket_no(m1["id"]),)).fetchone()["id"]
+    conn.close()
 
     # 1-2: supervisor reports a problem on M-001 -> manager receives (submitted)
     # allow_duplicate: the seed already leaves an open ticket on M-001 and the
@@ -199,7 +203,11 @@ def test_full_workflow_end_to_end(app_ctx):
     assert ok, msg
     assert _ticket(tid)["status"] == "closed"
 
-    # 18-19: machine reset to running, breakdown counted, audit present
+    # 18-19: the seed's own open ticket still holds the machine, so it is not put
+    # back to running; once that one is rejected too, it is. Audit present.
+    assert _machine("M-001")["status"] != "running"
+    ok, msg = svc.reject_ticket(seed_tid, "seed report, not needed", manager)
+    assert ok, msg
     assert _machine("M-001")["status"] == "running"
     conn = get_db()
     audit_n = conn.execute("SELECT COUNT(*) c FROM mnt_audit WHERE entity_type='ticket' AND entity_id=?", (tid,)).fetchone()["c"]
@@ -269,7 +277,8 @@ def test_stock_cannot_go_negative(app_ctx):
     store = _user("store")
     sp = _spare("SP-009")
     ok, msg = svc.adjust_stock(sp["id"], -5, "test", store)
-    assert not ok and msg == "stock_would_go_negative"
+    assert not ok and msg == "bad_number"
+    assert _spare("SP-009")["stock_qty"] == sp["stock_qty"]
 
 
 def test_machine_health_in_range(app_ctx):
@@ -520,6 +529,7 @@ def test_floor_and_scan_pages(app_ctx):
         c.post("/login", data={"username": "tech", "password": "Admin@1122", "_csrf": tok})
         assert c.get("/maintenance/floor").status_code == 200
         assert c.get("/maintenance/scan").status_code == 200
-        # scan with a known machine code redirects to a pre-filled new ticket
+        # scan with a known machine code opens that machine's screen
         r = c.get("/maintenance/scan?code=M-001", follow_redirects=False)
-        assert r.status_code == 302 and "tickets/new" in r.headers["Location"]
+        assert r.status_code == 302 and r.headers["Location"].endswith("/maintenance/m/M-001")
+        assert c.get(r.headers["Location"]).status_code == 200

@@ -13,6 +13,7 @@ from app.approvals.guide import t
 from app.db import get_db
 from app.hrm.core import services as S
 from app.hrm.perf import services as P
+from app.timefmt import local
 
 WAITING = ("self_review", "manager_review")
 PAGE = 100              # people on one page of the list; Excel has everybody
@@ -204,7 +205,7 @@ def xlsx(user, f):
     label = lambda v: v and f"{v} - {P.rating_label(d['cycle'], v, lang)}"
     rows = [dict(r, dept=S.label(r, "dept", lang) or r["department"], sec=S.label(r, "sec", lang), done=yes if r["done"] else no,
                  status=w("hrm.perf.rep.st." + r["state"]),
-                 pct=r["pct"] and round(r["pct"], 1) if r["done"] else None, sent=(r["manager_submitted_at"] or "")[:10] if r["done"] else "",
+                 pct=r["pct"] and round(r["pct"], 1) if r["done"] else None, sent=local(r["manager_submitted_at"], 10, clt=False) if r["done"] else "",
                  final=label(r["final_rating"]) if r["done"] else None, expected=label(r["rating"]) if r["done"] and not r["final_rating"] else None)
             for r in d["people"]]
     cols = [("employee_code", "hrm.perf.rep.code"), ("employee_name", "hrm.perf.f.employee"), ("name_ar", "hrm.perf.f.name_ar"), ("dept", "hrm.perf.f.dept"), ("sec", "hrm.perf.rep.sec"),

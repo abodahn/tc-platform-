@@ -281,6 +281,14 @@ def test_duties_extension_reminders_and_import(app):
         svc.import_rows([{"employee_code": "TC-9001", "warnings_count": "2"}], HR)
         now = svc.get_employee(emp["id"])
         assert (now["department"], now["direct_manager"], now["warnings_count"]) == ("Sewing", "Demo Boss", 2)
+        # a row the database refuses loses itself only, and the totals say what is really stored
+        rep = svc.import_rows([{"employee_code": "TC-9101"}, {"employee_code": "TC-9102", "warnings_count": str(10 ** 30)},
+                               {"employee_code": "TC-9103"}], HR)
+        conn = get_db()
+        kept = [r["employee_code"] for r in conn.execute(
+            "SELECT employee_code FROM prob_employees WHERE employee_code LIKE 'TC-910%' ORDER BY employee_code")]
+        conn.close()
+        assert kept == ["TC-9101", "TC-9103"] and (rep["created"], rep["errors"]) == (2, 1)
 
 
 def test_line_manager_evaluates_own_report_only(app):

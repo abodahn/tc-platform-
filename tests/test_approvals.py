@@ -45,25 +45,14 @@ def _new_pr(c, total_unit=48000, qty=1, title="Repair battery"):
 
 def test_constants_ladder():
     from app.approvals import constants as C
-    # DOAM §4.1 tier 1 (up to 10,000 EGP): the Procurement Manager carries it.
-    # The Plant Director became a value-gated L2 approver from tier 2 upward.
-    assert C.build_ladder(5000) == ["warehouse", "purchasing"]
-    # DOAM §4.1 tier 2 (10,001–200,000): approval sits with the Plant / Supply
-    # Chain Director. Finance and the CFO are NOT involved at this value — the
-    # single most consequential difference from the paper form this replaced,
-    # which collected five approvers here including both of them.
-    assert C.build_ladder(48000) == ["warehouse", "purchasing",
-                                     "factory_manager", "scd"]
-    # Each tier boundary, from both sides — the band edge is where money goes to
-    # the wrong signature silently.
-    assert C.build_ladder(200_000)[-1] == "scd"          # tier 2 top
-    assert C.build_ladder(200_000.01)[-1] == "finance"   # tier 3, Financial Director
-    assert C.build_ladder(500_000.01)[-1] == "cfo"       # tier 4, MD or CFO
-    assert C.build_ladder(2_000_000.01)[-1] == "ceo"     # tier 5, MD and CFO
-    assert C.build_ladder(5_000_000.01)[-1] == "bod"     # tier 6, the Board
-    # CAPEX (§4.2) is a different ladder for the same money.
-    assert C.build_ladder(300_000, "capex")[-1] == "ceo"
-    assert "warehouse" not in C.build_ladder(300_000, "capex")
+    # Owner decision 2026-11-17: every rung signs every request, whatever the
+    # amount and for OPEX and CAPEX alike. Purchasing prices before management
+    # signs and the CEO is always last.
+    full = ["warehouse", "warehouse_manager", "purchasing", "factory_manager",
+            "control", "cfo", "ceo"]
+    for total in (0, 5000, 48000, 200_000.01, 2_000_000.01, 5_000_000.01):
+        for kind in (None, "opex", "capex"):
+            assert C.build_ladder(total, kind) == full, (total, kind)
 
 
 def test_index_and_seeded_demo(app_client):
@@ -91,8 +80,11 @@ def _gate_and_price(svc, pid, user, unit_price=48000.0):
     item_id = svc.get_pr(pid)["items"][0]["id"]
     assert svc.price_pr(pid, {item_id: unit_price}, {"tax_rate": 0}, user)[0] is True
     assert svc.act_on_step(pid, user, "approve") == (False, "needs_quotes")
-    svc.add_quote(pid, {"vendor": "High Trak", "amount": unit_price}, user, filename="q.pdf", content_type="application/pdf", content_b64="JVBERi0xLjQK")
-    svc.add_quote(pid, {"vendor": "Delta", "amount": unit_price + 4000}, user, filename="q.pdf", content_type="application/pdf", content_b64="JVBERi0xLjQK")
+    for vendor, amount in (("High Trak", unit_price), ("Delta", unit_price + 4000)):
+        assert svc.add_quote(pid, {"vendor": vendor, "amount": amount, "payment_terms": "30 days",
+                                   "vat_applies": "0"}, user, filename="q.pdf",
+                             content_type="application/pdf",
+                             content_b64="JVBERi0xLjQK") == (True, "")
 
 
 def test_full_cycle_create_sign_po(app_client):
@@ -144,13 +136,11 @@ def test_full_cycle_create_sign_po(app_client):
         assert bundle["pr"]["pricing_status"] == "unpriced"
         assert float(bundle["pr"]["total"] or 0) == 0.0
         assert float(bundle["items"][0]["unit_price"] or 0) == 0.0
-        # an unpriced request routes the demand stages only, and under the DOAM
-        # those are Warehouse + Procurement Manager (§4.1 tier 1)
-        assert [s["stage"] for s in bundle["steps"]] == \
-            ["warehouse", "purchasing"] == C.DEMAND_STAGES
+        # the whole fixed ladder is there from submission, priced or not
+        assert [s["stage"] for s in bundle["steps"]] == C.build_ladder(0)
 
     # demand stages sign first (admin is super_admin -> may act on any stage)
-    for stage in ("warehouse",):
+    for stage in ("warehouse", "warehouse_manager"):
         tok = get_csrf(c)
         c.post(f"/procurement/pr/{pr_id}/approve", data={"_csrf": tok, "comment": "ok"},
                follow_redirects=True)
@@ -170,7 +160,7 @@ def test_full_cycle_create_sign_po(app_client):
         assert svc.act_on_step(pr_id, ADMIN, "approve") == (False, "needs_pricing")
         item_id = b["items"][0]["id"]
 
-    # Purchasing enters the value through the pricing route -> value rungs join
+    # Purchasing enters the value through the pricing route; the ladder stays the same
     tok = get_csrf(c)
     c.post(f"/procurement/pr/{pr_id}/price",
            data={"_csrf": tok, f"price_{item_id}": "48000", "tax_rate": "0"},
@@ -181,24 +171,28 @@ def test_full_cycle_create_sign_po(app_client):
         b = svc.get_pr(pr_id)
         assert b["pr"]["pricing_status"] == "priced"
         assert float(b["pr"]["total"]) == 48000.0
-        assert [s["stage"] for s in b["steps"]] == \
-            ["warehouse", "purchasing", "factory_manager", "scd"] \
-            == C.build_ladder(48000)
-        # RFQ GATE at 48,000 (>= 25,000) with no quotes yet
+        assert [s["stage"] for s in b["steps"]] == C.build_ladder(48000)
+        # RFQ GATE: no quotation yet
         assert svc.act_on_step(pr_id, ADMIN, "approve") == (False, "needs_quotes")
 
     # two DISTINCT vendor quotes satisfy the RFQ rule
-    for vendor, amt in (("High Trak", "48000"), ("Delta", "52000")):
+    for vendor, amt in (("High Trak for Trading", "48000"), ("Delta", "52000")):
         c.post(f"/procurement/pr/{pr_id}/quote",
                data={"_csrf": get_csrf(c), "file": (io.BytesIO(b"%PDF-1.4 test"), "q.pdf"), "vendor": vendor, "amount": amt,
-                     "payment_terms": "30 days"},
+                     "payment_terms": "30 days", "vat_applies": "0"},
                content_type="multipart/form-data", follow_redirects=True)
+    # the chosen quotation names the supplier; a PO needs one that is in the master
+    with a.app_context():
+        from app.approvals import services as svc
+        qid = [q for q in svc.get_pr(pr_id)["quotes"] if q["vendor"] == "High Trak for Trading"][0]["id"]
+    c.post(f"/procurement/pr/{pr_id}/quote/{qid}/choose", data={"_csrf": get_csrf(c)},
+           follow_redirects=True)
 
     # Purchasing and the value-gated rungs now sign. DERIVED from the ladder
     # rather than named: the DOAM decides who those rungs are, and a hard-coded
     # list here would silently stop testing the real policy the day it changes.
     from app.approvals import constants as _C
-    for stage in [s for s in _C.build_ladder(48000) if s != "warehouse"]:
+    for stage in [s for s in _C.build_ladder(48000) if s not in _C.WAREHOUSE_STAGES]:
         tok = get_csrf(c)
         c.post(f"/procurement/pr/{pr_id}/approve", data={"_csrf": tok, "comment": "ok"},
                follow_redirects=True)
@@ -213,9 +207,7 @@ def test_full_cycle_create_sign_po(app_client):
         b = svc.get_pr(pr_id)
         assert b["pr"]["status"] == "approved"
         assert b["pr"]["po_no"]
-        # Four rungs at 48,000 under DOAM §4.1 tier 2, not the paper form's five:
-        # the ladder stops at the two L2 directors and never reaches the CFO.
-        assert len(b["steps"]) == len(C.build_ladder(48000)) == 4
+        assert len(b["steps"]) == len(C.build_ladder(48000)) == 7
         assert all(s["status"] == "approved" for s in b["steps"])
 
     # PDFs render
@@ -421,6 +413,8 @@ def test_pdf_layout_renders(app_client):
 #   warehouse -> factory_manager -> purchasing -> finance -> cfo
 _USERS = {
     "warehouse": {"username": "store", "role": "storekeeper"},
+    "warehouse_manager": {"username": "warehouse", "role": "warehouse_manager"},
+    "control": {"username": "control", "role": "financial_controller"},
     "factory_manager": {"username": "factory", "role": "factory_manager"},
     "purchasing": {"username": "purchasing", "role": "purchasing_manager"},
     "finance": {"username": "finance", "role": "finance_manager"},
@@ -468,26 +462,26 @@ def test_strict_sequence_advances_one_by_one(app_client):
     act advances the request by exactly one step."""
     a, c = app_client
     pid = _make_pr(a, c, "Seq2")
-    # DOAM §4.1 tier 2 for the 48,000 test request: the value rungs are the
-    # two L2 directors, not Finance and the CFO.
-    order = ["warehouse", "purchasing", "factory_manager", "scd"]
+    order = ["warehouse", "warehouse_manager", "purchasing", "factory_manager",
+             "control", "cfo", "ceo"]
     with a.app_context():
         from app.approvals import services as svc
         from app.approvals import constants as C
-        # the request starts unpriced: only the demand rungs exist
-        assert [s["stage"] for s in svc.get_pr(pid)["steps"]] == C.DEMAND_STAGES
+        # the whole fixed ladder exists from submission, before any price
+        assert [s["stage"] for s in svc.get_pr(pid)["steps"]] == order
         for i, stage in enumerate(order):
-            # nobody further down the ladder can act yet (whether or not their
-            # rung exists yet — an unbuilt value rung is 'forbidden' too)
+            # nobody further down the ladder can act yet. The warehouse manager is
+            # the one exception: that role may also sign the store rung.
             for later in order[i + 1:]:
+                if _USERS[later]["role"] in C.STAGE_ROLES[stage]:
+                    continue
                 assert svc.act_on_step(pid, _USERS[later], "approve")[1] == "forbidden"
             if stage == "purchasing":
-                # pricing + RFQ gates fire here; satisfying pricing is what
-                # appends the value-gated L2 directors to the ladder
+                # pricing + RFQ gates fire here; pricing leaves the ladder as it is
                 _gate_and_price(svc, pid, _USERS["purchasing"])
                 assert [s["stage"] for s in svc.get_pr(pid)["steps"]] == order \
                     == C.build_ladder(48000)
-                # ...and the later rungs are STILL out of turn now they exist
+                # ...and the later rungs are STILL out of turn once priced
                 for later in order[i + 1:]:
                     assert svc.act_on_step(pid, _USERS[later], "approve")[1] == "forbidden"
             ok, msg = svc.act_on_step(pid, _USERS[stage], "approve")
@@ -511,18 +505,15 @@ def test_reject_at_first_stage_bounces_to_requester(app_client):
 
 
 def test_reject_at_later_stage_after_some_approved(app_client):
-    """Warehouse and Purchasing approve (Purchasing through the pricing and RFQ
-    gates), then the Plant Director rejects -> whole PR rejected; earlier
-    signatures kept, the Supply Chain Director never reached.
-
-    The rejecting rung is a DOAM L2 director rather than Finance: at 48,000 EGP
-    the DOAM's tier 2 ladder ends at the two directors and never reaches Finance
-    or the CFO at all."""
+    """Both warehouse rungs and Purchasing approve (Purchasing through the pricing
+    and RFQ gates), then the Plant Director rejects -> whole PR rejected; earlier
+    signatures kept, the later rungs never reached."""
     a, c = app_client
     pid = _make_pr(a, c, "RejLate")
     with a.app_context():
         from app.approvals import services as svc
         assert svc.act_on_step(pid, _USERS["warehouse"], "approve")[1] == "advanced"
+        assert svc.act_on_step(pid, _USERS["warehouse_manager"], "approve")[1] == "advanced"
         # purchasing cannot sign an unpriced request, and once priced at 48,000
         # cannot sign without competitive quotes; both gates asserted here
         _gate_and_price(svc, pid, _USERS["purchasing"])
@@ -535,7 +526,7 @@ def test_reject_at_later_stage_after_some_approved(app_client):
         st = {s["stage"]: s["status"] for s in b["steps"]}
         assert st["warehouse"] == "approved" and st["purchasing"] == "approved"
         assert st["factory_manager"] == "rejected"
-        assert st["scd"] == "pending"  # never reached
+        assert all(st[s] == "pending" for s in ("control", "cfo", "ceo"))  # never reached
 
 
 def test_no_action_after_rejection(app_client):
@@ -555,11 +546,10 @@ def test_resubmit_rebuilds_ladder_fresh(app_client):
     with a.app_context():
         from app.approvals import services as svc
         svc.act_on_step(pid, _USERS["warehouse"], "approve")            # advance once
-        # Reject at the SECOND demand rung. Under the DOAM that is Purchasing,
-        # not the Plant Director — an unpriced request only carries the demand
-        # rungs, and the Plant Director became value-gated at tier 2.
+        # reject at the second rung (must really happen, or the reset proves nothing)
         from app.approvals import constants as C
-        svc.act_on_step(pid, _USERS[C.DEMAND_STAGES[1]], "reject", comment="redo")
+        assert svc.act_on_step(pid, _USERS[C.DEMAND_STAGES[1]], "reject",
+                               comment="redo") == (True, "rejected")
         requester = {"username": "admin", "role": "super_admin"}
         ok, _ = svc.submit_pr(pid, requester)
         assert ok
@@ -578,3 +568,51 @@ def test_seeded_passwords_are_admin1122(app_client):
             row = conn.execute("SELECT password_hash FROM users WHERE username=?", (uname,)).fetchone()
             assert row and check_password_hash(row["password_hash"], "Admin@1122"), uname
         conn.close()
+
+
+def test_list_filter_offers_the_departments_of_real_requests(app_client):
+    a, c = app_client
+    pid = _make_pr(a, c, "DeptFilter")
+    with a.app_context():
+        from app.db import get_db
+        conn = get_db()
+        conn.execute("UPDATE pr_requests SET department=' Old Dept ' WHERE id=?", (pid,))
+        conn.commit(); conn.close()
+    html = c.get("/procurement/list").get_data(as_text=True)
+    assert '<option value="Old Dept"' in html
+    assert "DeptFilter" in c.get("/procurement/list?dept=Old+Dept").get_data(as_text=True)
+
+
+def test_sales_order_picker_newest_first_once_each(app_client):
+    a, _ = app_client
+    with a.app_context():
+        from app.approvals import services as svc
+        from app.db import get_db
+        conn = get_db()
+        conn.execute("DELETE FROM ord_orders")
+        for no, status in (("SO-A", "confirmed"), ("SO-B", "confirmed"), ("SO-A", "confirmed"),
+                           ("SO-C", svc.C.SO_CLOSED_STATUSES[0])):
+            conn.execute("INSERT INTO ord_orders (order_no, status) VALUES (?,?)", (no, status))
+        conn.commit(); conn.close()
+        assert svc.list_sales_orders() == ["SO-A", "SO-B"]
+
+
+def test_rename_dept_is_all_or_nothing(app_client):
+    a, _ = app_client
+    with a.app_context():
+        from app.approvals import services as svc
+        from app.db import get_db
+        conn = get_db()
+        conn.execute("INSERT INTO proc_resp_matrix (department, stage, threshold, seq, active) VALUES ('Lab','cfo',0,0,1)")
+        conn.execute("INSERT INTO proc_budgets (department, period, currency, amount) VALUES ('Lab','2026','EGP',1)")
+        conn.execute("CREATE TRIGGER no_budget_write BEFORE UPDATE ON proc_budgets "
+                     "BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        conn.commit(); conn.close()
+        with pytest.raises(Exception, match="refused"):
+            svc.rename_dept("Lab", "Lab 2")
+        assert "Lab" in svc.all_dept_matrices() and "Lab 2" not in svc.list_departments()
+        conn = get_db()
+        conn.execute("DROP TRIGGER no_budget_write")
+        conn.commit(); conn.close()
+        assert svc.rename_dept("Lab", "Lab 2") == (True, "")
+        assert "Lab 2" in svc.all_dept_matrices() and "Lab" not in svc.list_departments()

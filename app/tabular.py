@@ -42,6 +42,7 @@ import datetime as _dt
 import io
 import os
 import re
+import zipfile
 
 # One oversized cell should not kill a 5,000-row load with an opaque csv.Error.
 try:
@@ -297,10 +298,34 @@ def _rows_from_xls(raw, stringify, every_sheet):
     return out, None            # .xls carries no reliable "active sheet" marker
 
 
+# An .xlsx is a zip: a small upload can unpack to gigabytes in the one web worker.
+# Real company workbooks under the 12 MB upload limit reach 101 MB in all, 38 MB in one
+# part and 13x compression, so the ceilings sit just above those.
+MAX_UNZIPPED = 120 * 1024 * 1024
+MAX_PART = 40 * 1024 * 1024
+MAX_RATIO = 200
+MAX_GRID = 250 * 1024 * 1024       # rough bytes of the rows kept: blank rows and padding cost no XML
+_TOO_BIG = "This Excel file is too large or looks malformed."
+
+
+def check_unzipped(raw):
+    """TableError when an .xlsx unpacks too big. A zip that cannot be opened at all
+    is left to the reader, whose message is already written for the user."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            sizes = [i.file_size for i in z.infolist()]
+    except zipfile.BadZipFile:
+        return
+    if sum(sizes) > min(MAX_UNZIPPED, len(raw) * MAX_RATIO) or max(sizes, default=0) > MAX_PART:
+        raise TableError(_TOO_BIG)
+
+
 def _rows_from_xlsx(raw, stringify, every_sheet):
     import openpyxl
+    check_unzipped(raw)
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        # keep_links: the cached copies of OTHER workbooks are never read, and cost 8x their size
+        wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True, keep_links=False)
     except Exception as exc:                   # noqa: BLE001
         raise TableError(f"the Excel file could not be opened: {exc}")
     try:
@@ -315,7 +340,7 @@ def _rows_from_xlsx(raw, stringify, every_sheet):
             names = [active if (wb[active].max_row or 0) > 1
                      else _first_with_data(wb.sheetnames, lambda n: wb[n].max_row or 0)]
         active = wb.active.title if wb.active is not None else None
-        out = []
+        out, held = [], 0
         for name in names:
             ws = wb[name]
             # A workbook can hold Chartsheets, which have no rows at all. Calling
@@ -323,8 +348,13 @@ def _rows_from_xlsx(raw, stringify, every_sheet):
             # a 500 page. A chart tab is not data — skip it, don't crash on it.
             if not hasattr(ws, "iter_rows"):
                 continue
-            out.append((name, [[_cell(v, stringify) for v in row]
-                               for row in ws.iter_rows(values_only=True)]))
+            rows = []
+            for row in ws.iter_rows(values_only=True):
+                held += 120 + 8 * len(row) + 50 * sum(v is not None for v in row)
+                if held > MAX_GRID:
+                    raise TableError(_TOO_BIG)
+                rows.append([_cell(v, stringify) for v in row])
+            out.append((name, rows))
         if not out:
             raise TableError("this workbook has no data sheets — only charts or "
                              "pictures. Save the data as CSV or a normal sheet")

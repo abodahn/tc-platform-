@@ -464,7 +464,7 @@ def _thumb(raw):
     try:
         import io
         from PIL import Image, ImageOps
-        im = Image.open(io.BytesIO(raw))
+        im = Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "GIF", "WEBP"))
         w, h = im.size
         if w * h > 16_000_000:      # a small file that would unpack huge in the one worker
             return None, None, None

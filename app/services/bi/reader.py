@@ -9,10 +9,7 @@ de-duplicated header, the row/column caps, and padded short rows.
 """
 from __future__ import annotations
 
-import io
-import zipfile
-
-from app.tabular import TableError, read_grid, sniff_kind
+from app.tabular import TableError, read_grid
 
 MAX_ROWS = 50000      # hard cap so a huge upload can't exhaust memory
 MAX_COLS = 80
@@ -52,25 +49,6 @@ def _blank(row):
     return not any(c is not None and str(c).strip() for c in row)
 
 
-_MAX_XLSX_UNCOMPRESSED = 300 * 1024 * 1024   # 300 MB expanded ceiling
-_MAX_XLSX_RATIO = 200                         # reject >200x compression (zip bomb)
-
-
-def _guard_zip_bomb(data: bytes) -> None:
-    """An .xlsx is a zip: a small (allowed) upload can expand to gigabytes.
-    Reject before openpyxl loads it into memory. A zip we cannot open at all is
-    left to the reader, whose message is already written for the user."""
-    if not isinstance(data, bytes) or sniff_kind(data) != "xlsx":
-        return
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            uncompressed = sum(i.file_size for i in zf.infolist())
-    except zipfile.BadZipFile:
-        return
-    if uncompressed > _MAX_XLSX_UNCOMPRESSED or uncompressed / len(data) > _MAX_XLSX_RATIO:
-        raise ReadError("This Excel file is too large or looks malformed.")
-
-
 def read_bytes(data: bytes, filename: str = "") -> tuple[list[str], list[list]]:
     """Read raw bytes of an uploaded file into (columns, rows).
 
@@ -80,7 +58,6 @@ def read_bytes(data: bytes, filename: str = "") -> tuple[list[str], list[list]]:
     """
     if not data:
         raise ReadError("The file is empty.")
-    _guard_zip_bomb(data)
     try:
         grid, _meta = read_grid(data, stringify=False)   # native values: the
     except TableError as exc:                            # profiler types them

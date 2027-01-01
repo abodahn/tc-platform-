@@ -70,6 +70,15 @@ _GREETING = (
 # --------------------------------------------------------------------------
 # Low-level OpenRouter call
 # --------------------------------------------------------------------------
+def end_read_tx():
+    """Close the request's open database transaction before a model call, which can
+    take over a minute (PostgreSQL would hold it "idle in transaction")."""
+    from app.db import get_db
+    conn = get_db()
+    conn.commit()
+    conn.close()
+
+
 class GaramentoOffline(Exception):
     """Raised when no API key is configured."""
 
@@ -188,11 +197,10 @@ def chat(history, user=None, lang="en"):
     gt = None
     try:
         from app.services import garamento_tools
+        # Every message takes a slot BEFORE any model call; at the cap, no model call at all.
+        if user and not garamento_tools.rate_ok(user.get("username")):
+            return {"ok": True, "reply": garamento_tools.text("ask.reply.limit", lang)}
         if user and garamento_tools.available(user):
-            # Every message of a tool-eligible user takes a slot BEFORE any model call
-            # (call 1 carries the tool definitions); at the cap, no model call at all.
-            if not garamento_tools.rate_ok(user.get("username")):
-                return {"ok": True, "reply": garamento_tools.text("ask.reply.limit", lang)}
             gt = garamento_tools
             sys += "\n\n" + _ASK_RULES.format(today=gt.factory_today().isoformat(),
                                                 scope=gt.scope_note(user) or "full")
@@ -201,6 +209,7 @@ def chat(history, user=None, lang="en"):
 
     messages = [{"role": "system", "content": sys}] + turns
     try:
+        end_read_tx()
         if gt is not None:
             # Row labels follow the UI language, like the column headers; the model
             # answers in the question's language (_ANSWER_RULES).
@@ -255,6 +264,7 @@ def _ask(messages, turns, user, question, lang):
     from app.db import log_audit
     tools = gt.specs(user)
     try:
+        end_read_tx()                        # specs() reads the filter values
         msg = _complete(messages, temperature=0.5, max_tokens=_ASK_TOKENS[0], full=True,
                         extra={"tools": tools, "tool_choice": "auto"})
     except requests.exceptions.HTTPError as exc:
@@ -278,6 +288,7 @@ def _ask(messages, turns, user, question, lang):
                   "content": json.dumps(res["model"], ensure_ascii=False, default=str)[:8000]}])
     used, reply = _tokens(msg), ""
     try:
+        end_read_tx()
         msg2 = _complete(follow, temperature=0.3, max_tokens=_ASK_TOKENS[1], full=True,
                          extra={"tools": tools, "tool_choice": "none"})
         used += _tokens(msg2)

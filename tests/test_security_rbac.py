@@ -61,3 +61,16 @@ def test_role_labels_and_choices():
 ])
 def test_password_policy(pw, ok):
     assert validate_password(pw)[0] is ok
+
+
+def test_return_to_the_same_page_works_behind_https():
+    """The TLS proxy talks http to the app, so the browser's https Referer must match on host."""
+    from app import create_app
+    from app.routes import gio, mes
+    app = create_app()
+    for back in (gio.safe_back, mes._back):
+        for ref, want in (("https://tc.test/gio/floor?line=3", "https://tc.test/gio/floor?line=3"),
+                          ("https://evil.test/gio", "/home"), ("https://tc.test.evil.test/", "/home"),
+                          ("https://tc.test@evil.test/", "/home"), ("", "/home")):
+            with app.test_request_context("/", base_url="http://tc.test", headers={"Referer": ref}):
+                assert back("/home") == want, ref

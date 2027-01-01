@@ -8,6 +8,8 @@ TC Platform — production server entry (waitress, a real WSGI server).
 Unlike run.py (Flask's dev server), this is suitable for Windows Server.
 Put it behind IIS / nginx for TLS in production.
 """
+import os
+
 from config import Config
 from app import create_app
 
@@ -24,4 +26,8 @@ if __name__ == "__main__":
     print("  TC Platform (production / waitress)")
     print(f"  Serving on http://{Config.HOST}:{Config.PORT}  (env={Config.ENV})")
     print("=" * 60)
-    serve(app, host=Config.HOST, port=Config.PORT, threads=8)
+    # waitress drops X-Forwarded-* unless told which proxy to believe; without one they can be forged.
+    proxy = (os.getenv("TC_TRUSTED_PROXY") or "").strip()
+    trust = {"trusted_proxy": proxy,
+             "trusted_proxy_headers": {"x-forwarded-for", "x-forwarded-proto"}} if proxy else {}
+    serve(app, host=Config.HOST, port=Config.PORT, threads=8, **trust)

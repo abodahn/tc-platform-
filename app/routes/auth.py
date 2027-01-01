@@ -31,7 +31,6 @@ def _key():
 def _is_locked(key):
     now = time.time()
     hits = [t for t in _fails.get(key, []) if now - t < WINDOW_SECONDS]
-    _fails[key] = hits
     if len(hits) >= MAX_FAILS:
         # locked until the oldest relevant hit ages past the lockout window
         if now - hits[-1] < LOCKOUT_SECONDS:
@@ -40,7 +39,11 @@ def _is_locked(key):
 
 
 def _record_fail(key):
-    _fails.setdefault(key, []).append(time.time())
+    now = time.time()
+    for k, hits in list(_fails.items()):        # names never tried again would stay for ever
+        if now - hits[-1] >= WINDOW_SECONDS:
+            _fails.pop(k, None)
+    _fails[key] = [t for t in _fails.get(key, []) if now - t < WINDOW_SECONDS] + [now]
 
 
 def _clear(key):
@@ -89,6 +92,12 @@ def login():
         username = (request.form.get("username") or "").strip()
         password = request.form.get("password") or ""
         nxt = request.form.get("next") or url_for("main.dashboard")
+        # no such account, and it must not reach _fails or the database (PostgreSQL refuses a NUL)
+        if len(username) > svc.MAX_IDENT or "\0" in username:
+            log_audit("(refused name)", "login_failed", "Invalid credentials", client_ip(request))
+            flash("invalid_credentials", "error")
+            return render_template("login.html", next=request.values.get("next", ""),
+                                   remember=request.form.get("remember"))
 
         key = _key()
         if _is_locked(key):

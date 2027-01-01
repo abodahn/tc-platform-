@@ -40,7 +40,7 @@
       {% if d.crit %}<td><b>{{ rep.word(d.scale, r.mark) }}</b></td>{% endif %}
       <td class="num">{{ rep.pct(r.pct if r.done else none) }}</td>
       <td>{% if r.done and r.rating %}{{ rep.word(d.scale, r.rating) }}{% if not r.final_rating %} <small class="muted" data-i18n="hrm.perf.rep.expected_s">(not confirmed yet)</small>{% endif %}{% else %}—{% endif %}</td>
-      <td>{{ rep.state(r.state) }}</td><td><bdi>{{ (r.manager_submitted_at or '—')[:10] if r.done else '—' }}</bdi></td></tr>
+      <td>{{ rep.state(r.state) }}</td><td><bdi>{{ r.manager_submitted_at|lt(10) or '—' if r.done else '—' }}</bdi></td></tr>
     {% else %}<tr><td colspan="9">{{ m.empty('hrm.perf.rep.none_here', 'Nobody matches these filters.') }}</td></tr>{% endfor %}</tbody>
   </table>
 </div>

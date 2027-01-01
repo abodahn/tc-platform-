@@ -106,3 +106,52 @@ def test_hello_endpoint_authed(client):
     r = client.get("/garamento/hello")
     assert r.status_code == 200
     assert "enabled" in r.get_json()
+
+
+def test_ai_routes_share_three_slots_and_an_hourly_limit(client, monkeypatch):
+    from app.routes import garamento as routes
+    from app.services import garamento as g, garamento_tools as gt
+    login(client)
+    monkeypatch.setattr(Config, "OPENROUTER_API_KEY", "test-key")
+    calls, order = [], []
+    monkeypatch.setattr(g, "end_read_tx", lambda: order.append("commit"))
+    monkeypatch.setattr(g, "_complete", lambda *a, **k: (order.append("model"), calls.append(1)) and "Cotton")
+    gt._USES.clear()
+    with client.session_transaction() as s:
+        s["_csrf_token"] = "tok"
+    head = {"X-CSRF-Token": "tok"}
+
+    def post(path, **body):
+        return client.post("/garamento/" + path, json=body, headers=head).get_json()
+
+    assert post("polish", text="coton", kind="item")["text"] == "Cotton"
+    assert order == ["commit", "model"]               # no transaction open during the model call
+    for _ in range(3):
+        assert routes._AI_SLOTS.acquire(blocking=False)
+    try:
+        for path, body in (("chat", {"messages": [{"role": "user", "content": "hi"}]}), ("polish", {"text": "x"}),
+                           ("draft-pr", {"text": "x"}), ("triage", {"description": "x"}),
+                           ("market-research", {"item": "x"}), ("market-research-bulk", {"items": [{"item": "x"}]})):
+            r = post(path, lang="tr", **body)
+            assert (r["ok"], r["error"]) == (False, "busy"), path
+            assert r["reply"] == r["message"] == gt.text("ask.reply.busy", "tr") != "ask.reply.busy"
+    finally:
+        for _ in range(3):
+            routes._AI_SLOTS.release()
+    assert len(calls) == 1
+    for _ in range(gt.RATE_PER_HOUR - 1):             # the slot came back every time
+        assert post("polish", text="coton", kind="item")["ok"]
+    assert post("polish", text="coton", kind="item")["error"] == "limit"
+    assert len(calls) == gt.RATE_PER_HOUR
+    gt._USES.clear()
+    for _ in range(gt.RATE_PER_HOUR + 1):             # buyers: no hourly limit on price research
+        assert post("market-research", item="x").get("error") != "limit"
+    gt._USES.clear()                                  # chat counts once per message, in g.chat
+    monkeypatch.setattr(gt, "available", lambda user: False)
+    assert post("chat", messages=[{"role": "user", "content": "hi"}])["reply"] == "Cotton"
+    assert {k: len(v) for k, v in gt._USES.items()} == {"admin": 1}
+    monkeypatch.setattr(gt, "available", lambda user: True)     # a data question: specs() reads the database
+    monkeypatch.setattr(gt, "specs", lambda user: order.append("read") or [])
+    post("chat", messages=[{"role": "user", "content": "hi"}])
+    assert order[-3:] == ["read", "commit", "model"]
+    gt._USES.clear()

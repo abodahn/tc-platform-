@@ -344,3 +344,51 @@ def test_reject_still_works_for_each_pending_status(app, itm, monkeypatch):
         assert "not waiting for approval" in _reject(itm, uid)        # double reject refused
         assert _reject_trace(app, uid)[1] == 1
     assert len(sent) == 3
+
+
+# --------------------------------------------------- size limits (SEC-02)
+def _stored(app):
+    with app.app_context():
+        from app.db import get_db
+        cc = get_db()
+        try:
+            return [cc.execute("SELECT COALESCE(MAX(LENGTH(%s)),0) AS n FROM %s" % (col, t)).fetchone()["n"]
+                    for t, col in (("audit_logs", "username"), ("auth_events", "target_ref"),
+                                   ("auth_ratelimit", "bucket"), ("users", "full_name"))]
+        finally:
+            cc.close()
+
+
+def test_over_long_names_are_refused_and_never_stored(app):
+    from app.routes import auth as A
+    A._fails.clear()
+    c = app.test_client()
+    long = "a" * 300 + "@example.com"
+    assert _login(c, long, "x").status_code == 200 and not A._fails
+    assert _login(c, "a\0b", "x").status_code == 200 and not A._fails
+    for path in ("/forgot-password", "/resend-verification"):
+        assert c.post(path, data={"identifier": long, "_csrf": _tok(c)}).status_code == 200
+    r = _signup(c, first_name="b" * 300, email="long.name@tcgarments.com", employee_id="E-9001")
+    assert 'class="acc-err" data-i18n="acc.err.fix_below"' in r.get_data(as_text=True)
+    assert max(_stored(app)) < 300
+    _login(c, "c" * 254, "x")                           # the longest valid email still gets a normal answer
+    assert len(A._fails) == 1
+    A._fails.clear()
+
+
+def test_signed_out_forms_refuse_big_bodies(app):
+    c = app.test_client()
+    for path in ("/login", "/signup", "/forgot-password", "/resend-verification", "/reset-password"):
+        big = {"username": "x", "pad": "p" * 70000, "_csrf": _tok(c)}
+        assert c.post(path, data=big).status_code == 413, path
+    assert c.post("/login", headers={"Transfer-Encoding": "chunked"}).status_code == 411
+
+
+def test_expired_login_failures_are_dropped():
+    from app.routes import auth as A
+    A._fails.clear()
+    A._fails["old|1"] = [A.time.time() - A.WINDOW_SECONDS - 1]
+    assert not A._is_locked("never|1")
+    A._record_fail("new|1")
+    assert list(A._fails) == ["new|1"]
+    A._fails.clear()

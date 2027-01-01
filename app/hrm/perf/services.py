@@ -543,7 +543,7 @@ def launch(cid, user):
         if cy["status"] != "draft":
             return False, "hrm.perf.err.not_draft"
         crit = criteria(conn, cy["template_id"])
-        if not crit and not cy.get("goals_weight"):
+        if not crit and not (_dec(cy.get("goals_weight")) or 0):      # stored as text: "0" is true
             return False, "hrm.perf.err.template"
         if crit and sum((_dec(c["weight"]) or Decimal("0")) for c in crit) != HUNDRED:
             return False, "hrm.perf.err.criteria_weights"
@@ -1839,9 +1839,13 @@ def acknowledge(rid, form, user):
             if witness in (rv["employee_id"], my_emp(conn, user)):
                 return False, "hrm.perf.err.witness_self"
         now = utcnow()
-        conn.execute("UPDATE hrm_appr_reviews SET ack_kind=?, ack_comment=?, ack_witness_employee_id=?, "
-                     "ack_recorded_by=?, ack_at=?, status='completed', completed_at=?, updated_at=? WHERE id=?",
-                     (kind, comment, witness, user["id"], now, now, now, rid))
+        # the status was read above: of two people pressing together, only the first one is recorded
+        if not conn.execute("UPDATE hrm_appr_reviews SET ack_kind=?, ack_comment=?, ack_witness_employee_id=?, "
+                            "ack_recorded_by=?, ack_at=?, status='completed', completed_at=?, updated_at=? "
+                            "WHERE id=? AND status='shared' AND ack_kind IS NULL",
+                            (kind, comment, witness, user["id"], now, now, now, rid)).rowcount:
+            conn.rollback()
+            return False, "hrm.perf.err.not_shared"
         S.audit(conn, user, "hrm_perf_ack", f"review {rid}: {kind}")
         conn.commit()
         return True, rid
@@ -1917,8 +1921,11 @@ def appeal(rid, form, user):
         if not grounds:
             return False, "hrm.perf.err.grounds"
         now = utcnow()
-        conn.execute("UPDATE hrm_appr_reviews SET appeal_status='raised', appeal_grounds=?, appeal_at=?, "
-                     "status='appealed', updated_at=? WHERE id=?", (grounds, now, now, rid))
+        if not conn.execute("UPDATE hrm_appr_reviews SET appeal_status='raised', appeal_grounds=?, appeal_at=?, "
+                            "status='appealed', updated_at=? WHERE id=? AND status='completed' AND appeal_status IS NULL",
+                            (grounds, now, now, rid)).rowcount:
+            conn.rollback()
+            return False, "hrm.perf.err.no_appeal"
         S.audit(conn, user, "hrm_perf_appeal", f"review {rid}")
         rv["status"] = "appealed"
         for u in _users_with(conn, (PA, PX)):
@@ -1953,9 +1960,11 @@ def appeal_decide(rid, form, user):
             if fr is None:
                 return False, "hrm.perf.err.final_rating"
         now = utcnow()
-        conn.execute("UPDATE hrm_appr_reviews SET appeal_status='decided', appeal_outcome=?, appeal_decided_by=?, "
-                     "appeal_decided_at=?, final_rating=?, status='completed', completed_at=COALESCE(completed_at, ?), "
-                     "updated_at=? WHERE id=?", (outcome, user["id"], now, fr, now, now, rid))
+        if not conn.execute("UPDATE hrm_appr_reviews SET appeal_status='decided', appeal_outcome=?, appeal_decided_by=?, "
+                            "appeal_decided_at=?, final_rating=?, status='completed', completed_at=COALESCE(completed_at, ?), "
+                            "updated_at=? WHERE id=? AND status='appealed'", (outcome, user["id"], now, fr, now, now, rid)).rowcount:
+            conn.rollback()
+            return False, "hrm.perf.err.no_appeal"
         S.audit(conn, user, "hrm_perf_appeal_decide", f"review {rid}: rating {rv['final_rating']} -> {fr}")
         _bell_user(conn, rv["emp_user_id"], "Appeal decided", "Your appraisal appeal was decided",
                    f"/hr/me/appraisal/{rid}", f"hrm:perf:appeal_done:{rid}")
@@ -2198,13 +2207,18 @@ def pip_action(pid, action, form, user):
             return False, "hrm.perf.err.not_found"
         hr = level == "hr" and can(user, PM)
         now = utcnow()
+
+        def move(was, sets, args=()):
+            """Write only while the plan is still as it was read: False = somebody else was first."""
+            return conn.execute(f"UPDATE hrm_pips SET {sets}, updated_at=? WHERE id=? AND {was}", (*args, now, pid)).rowcount
         if action == "activate":
             if p["status"] != "draft" or not hr:
                 return False, "hrm.perf.err.forbidden"
             if user["id"] == p["created_by"]:
                 return False, "hrm.perf.err.sod_pip"
-            conn.execute("UPDATE hrm_pips SET status='active', activated_by=?, activated_at=?, updated_at=? WHERE id=?",
-                         (user["id"], now, now, pid))
+            if not move("status='draft'", "status='active', activated_by=?, activated_at=?", (user["id"], now)):
+                conn.rollback()
+                return False, "hrm.perf.err.forbidden"
             _bell_user(conn, p["emp_user_id"], "Performance improvement plan",
                        "A performance improvement plan was opened for you", "/hr/me/reviews", f"hrm:perf:pipon:{pid}")
         elif action == "checkin":
@@ -2219,7 +2233,9 @@ def pip_action(pid, action, form, user):
         elif action == "ack":
             if level != "self" or p["status"] != "active" or p["employee_ack_at"]:
                 return False, "hrm.perf.err.forbidden"
-            conn.execute("UPDATE hrm_pips SET employee_ack_at=?, updated_at=? WHERE id=?", (now, now, pid))
+            if not move("status='active' AND employee_ack_at IS NULL", "employee_ack_at=?", (now,)):
+                conn.rollback()
+                return False, "hrm.perf.err.forbidden"
         elif action == "close":
             if p["status"] != "active" or level not in ("manager", "hr") or (level == "hr" and not hr):
                 return False, "hrm.perf.err.forbidden"
@@ -2230,12 +2246,16 @@ def pip_action(pid, action, form, user):
                 ne = _iso(form.get("new_end_date"))
                 if not ne or ne <= p["end_date"]:
                     return False, "hrm.perf.err.period"
-                conn.execute("UPDATE hrm_pips SET end_date=?, updated_at=? WHERE id=?", (ne, now, pid))
+                if not move("status='active'", "end_date=?", (ne,)):
+                    conn.rollback()
+                    return False, "hrm.perf.err.forbidden"
                 conn.execute("INSERT INTO hrm_pip_checkins (pip_id, on_date, progress, note, by_user, created_at) "
                              "VALUES (?,?,'at_risk',?,?,?)", (pid, S.today().isoformat(), note, user["id"], now))
             else:
-                conn.execute("UPDATE hrm_pips SET status='closed', outcome=?, outcome_note=?, closed_by=?, closed_at=?, "
-                             "updated_at=? WHERE id=?", (out, note, user["id"], now, now, pid))
+                if not move("status='active'", "status='closed', outcome=?, outcome_note=?, closed_by=?, closed_at=?",
+                            (out, note, user["id"], now)):
+                    conn.rollback()
+                    return False, "hrm.perf.err.forbidden"
                 _bell_user(conn, p["emp_user_id"], "Performance improvement plan closed",
                            "Your performance improvement plan was closed", "/hr/me/reviews", f"hrm:perf:pipoff:{pid}")
                 if out == "failed":           # somebody in HR decides what follows; the closer already knows
@@ -2247,8 +2267,9 @@ def pip_action(pid, action, form, user):
         elif action == "cancel":
             if p["status"] not in ("draft", "active") or not hr:
                 return False, "hrm.perf.err.forbidden"
-            conn.execute("UPDATE hrm_pips SET status='cancelled', closed_by=?, closed_at=?, updated_at=? WHERE id=?",
-                         (user["id"], now, now, pid))
+            if not move("status IN ('draft','active')", "status='cancelled', closed_by=?, closed_at=?", (user["id"], now)):
+                conn.rollback()
+                return False, "hrm.perf.err.forbidden"
         else:
             return False, "hrm.perf.err.forbidden"
         S.audit(conn, user, "hrm_perf_pip_" + action, f"pip {pid}")

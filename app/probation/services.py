@@ -1182,7 +1182,6 @@ def import_rows(rows, user, file_name="import"):
                     sets = "".join(f"{c}=?," for c in given)
                     conn.execute(f"UPDATE prob_employees SET {sets}source_file=?,updated_at=? WHERE id=?",
                                  tuple(given.values()) + (file_name, now, existing["id"]))
-                    report["updated"] += 1
                 else:
                     conn.execute(
                         "INSERT INTO prob_employees (employee_name,department,section,designation,direct_manager,"
@@ -1190,8 +1189,10 @@ def import_rows(rows, user, file_name="import"):
                         "penalties_count,annual_leaves_count,imported_final_recommendation,employee_code,source_file,"
                         "source_row,active,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         vals + (code, file_name, i, 1, now, now))
-                    report["created"] += 1
+                conn.commit()          # per row: a later row's error rolls back everything uncommitted
+                report["updated" if existing else "created"] += 1
             except Exception as exc:  # noqa: BLE001
+                conn.rollback()
                 report["errors"] += 1
                 report["details"].append({"row": i, "status": "error", "reason": str(exc)[:120]})
         conn.execute("INSERT INTO prob_import_batches (batch_name,file_name,imported_by,imported_by_name,"

@@ -10,7 +10,7 @@ Permission: each report declares the module's own permission and it is enforced
 identically on the HTML page and on all three export formats — a user who cannot
 open a module cannot read its numbers through an export URL.
 """
-from flask import (Blueprint, abort, redirect, render_template, request,
+from flask import (Blueprint, abort, flash, redirect, render_template, request,
                    send_file, url_for)
 import io
 
@@ -72,8 +72,9 @@ def export(key, fmt):
 @login_required
 def save_view(key):
     spec = _spec(key)
-    reporting.save_view(current_user()["id"], spec["key"],
-                        request.form.get("name"), request.form.get("qs"))
+    if not reporting.save_view(current_user()["id"], spec["key"],
+                               request.form.get("name"), request.form.get("qs")):
+        flash("rpt.view_not_saved", "error")
     qs = (request.form.get("qs") or "").strip()
     return redirect(url_for("reports_hub.view", key=key) + (f"?{qs}" if qs else ""))
 

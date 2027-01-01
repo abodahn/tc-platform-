@@ -156,6 +156,16 @@ def run():
         conn.execute("UPDATE hrm_appr_criteria SET weight='20' WHERE id=?", (tpl["criteria"][0]["id"],))
         conn.commit()
         conn.close()
+        conn = get_db()                                 # a form with no criteria and a goals weight of "0" rates nothing
+        empty = conn.execute("INSERT INTO hrm_appr_templates (name_en, goals_weight, active) VALUES ('Empty','0',1)").lastrowid
+        conn.execute("UPDATE hrm_appr_cycles SET template_id=? WHERE id=?", (empty, cid))
+        conn.commit()
+        got = P.launch(cid, U("pf.od"))
+        conn.execute("UPDATE hrm_appr_cycles SET template_id=? WHERE id=?", (tpl["id"], cid))
+        conn.execute("DELETE FROM hrm_appr_templates WHERE id=?", (empty,))
+        conn.commit()
+        conn.close()
+        check("launch refused when the form has nothing to rate", got == (False, "hrm.perf.err.template"), got)
         ok, n = P.launch(cid, U("pf.od"))
         check("launch creates one review per person", ok and n == 2, (ok, n))
         check("launched cycle is open and no longer editable",
@@ -418,6 +428,50 @@ def run():
               and got["appeal_status"] == "decided" and got["appeal_decided_by"] == uid["pf.fm"] and got["final_rating"] == 5
               and fm.get(f"/hr/perf/appraisals/{r1}").status_code == 200)
         put("UPDATE users SET is_active=1 WHERE username='pf.hrm2'")
+
+        # ---- two people at once: the second one read the state before the first one wrote -------
+        def late(loader, stale, call):
+            real = getattr(P, loader)
+            setattr(P, loader, lambda *a: stale)
+            try:
+                return call()
+            finally:
+                setattr(P, loader, real)
+        row = lambda t, i: q1(f"SELECT * FROM {t} WHERE id=?", i)                 # noqa: E731
+        was, done = row("hrm_appr_reviews", r1), rv(r1)
+        got = [late("_load_for", (dict(done, status="shared", ack_kind=None), "self"),
+                    lambda: P.acknowledge(r1, {"comment": "second"}, U("pf.emp"))),
+               late("_load_for", (dict(done, appeal_status=None), "self"), lambda: P.appeal(r1, {"grounds": "second"}, U("pf.emp"))),
+               late("_load_for", (dict(done, status="appealed"), "hr"),
+                    lambda: P.appeal_decide(r1, {"outcome": "second", "final_rating": "1"}, U("pf.hrm2")))]
+        check("two at once on a review: the second write is refused and changes nothing",
+              got == [(False, "hrm.perf.err.not_shared")] + [(False, "hrm.perf.err.no_appeal")] * 2
+              and row("hrm_appr_reviews", r1) == was, got)
+        conn = get_db()
+        plan = P.get_pip(conn, pid3)
+        conn.close()
+        was, n_in = row("hrm_pips", pid3), q1("SELECT COUNT(*) AS n FROM hrm_pip_checkins WHERE pip_id=?", pid3)
+        got = [late("get_pip", dict(plan, status=st, employee_ack_at=None), lambda: P.pip_action(pid3, act, f, U(who)))
+               for st, act, f, who in (("draft", "activate", {}, "pf.hrm"), ("active", "ack", {}, "pf.emp"),
+                                       ("active", "close", {"outcome": "passed", "outcome_note": "second"}, "pf.mgr"),
+                                       ("active", "close", {"outcome": "extended", "outcome_note": "second",
+                                                            "new_end_date": "2027-12-31"}, "pf.mgr"),
+                                       ("active", "cancel", {}, "pf.hrm"))]
+        check("two at once on an improvement plan: the same", got == [(False, "hrm.perf.err.forbidden")] * 5
+              and row("hrm_pips", pid3) == was
+              and q1("SELECT COUNT(*) AS n FROM hrm_pip_checkins WHERE pip_id=?", pid3) == n_in, got)
+
+        put("UPDATE hrm_appr_reviews SET manager_submitted_at='2026-08-04 22:30:00' WHERE id=?", r1)      # 01:30 on the 5th in Cairo
+        hc = app.test_client()
+        with hc.session_transaction() as ss:
+            ss["uid"], ss["ep"], ss["_csrf_token"] = uid["pf.hrm"], 0, "tok"
+        page = hc.get(f"/hr/perf/reports/people?cycle={cid}").get_data(as_text=True)
+        import io
+        from openpyxl import load_workbook
+        cells = [str(x) for r in load_workbook(io.BytesIO(hc.get(f"/hr/perf/reports.xlsx?cycle={cid}").data)).active.iter_rows(
+            values_only=True) for x in r]
+        check("the day it was sent is the Cairo day, on the page and in Excel", "2026-08-05" in page and "2026-08-04" not in page
+              and any(x.startswith("2026-08-05") for x in cells) and not any(x.startswith("2026-08-04") for x in cells))
 
         conn = get_db()
         last = P.last_shared_rating(conn, [emp["PF-E1"], emp["PF-E2"], emp["PF-W"], None])

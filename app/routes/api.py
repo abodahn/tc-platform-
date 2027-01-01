@@ -90,6 +90,8 @@ def health():
         # Why the bootstrap failed, if it did. Without this the only symptom is
         # schema_ready:false and no way to find the cause from outside.
         "bootstrap_error": getattr(current_app, "_db_boot_error", None),
+        # Steps the bootstrap skipped after an error. The details are in the log only.
+        "bootstrap_failures": getattr(current_app, "_db_boot_failed", 0),
         "engine": engine,
         "db_connect_ms": t_conn,
         "db_query_ms": t_query,

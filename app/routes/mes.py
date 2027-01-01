@@ -4,6 +4,7 @@ Hourly output board with RAG status, reason-coded downtime, OEE / line efficienc
 and bundle-WIP tracking — reusing platform auth, RBAC, CSRF, i18n, base and bell.
 """
 import time
+from urllib.parse import urlsplit
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash, abort
 
@@ -32,7 +33,8 @@ def _back(default):
     """Return to the page the scan was posted from, but only if it is ours —
     Referer is attacker-supplied, and redirect() will happily send the user off-site."""
     ref = request.referrer or ""
-    return ref if ref.startswith(request.host_url) else default
+    # host only: behind the TLS proxy host_url says http while the browser says https
+    return ref if urlsplit(ref).netloc == request.host else default
 
 
 def _flash(res):

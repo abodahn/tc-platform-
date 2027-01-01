@@ -27,7 +27,7 @@ REM --- Open the browser a few seconds after the server starts ---
 start "" cmd /c "timeout /t 4 >nul & start "" http://127.0.0.1:7000"
 
 REM --- Start the platform (this blocks until you stop it) ---
-"%PY%" run.py
+"%PY%" serve.py
 
 echo.
 echo TC Platform stopped.

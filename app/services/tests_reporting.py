@@ -16,7 +16,7 @@ from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="rpt_"))
 os.chdir(TMP)
-sys.path.insert(0, r"D:\TC platform\tc-platform-render")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ["TC_ENV"] = "development"
 os.environ.pop("DATABASE_URL", None)
 os.environ["TC_HEALTH_TIMEOUT"] = "1"
@@ -313,6 +313,24 @@ with app.app_context():
     ok("owner can delete own view", R.saved_views(1, "demo_rows") == [])
     ok("save_view rejects a blank name", R.save_view(1, "demo_rows", "   ", "") is False)
 
+    class _Ddl:                     # PostgreSQL: only executescript translates AUTOINCREMENT
+        def __init__(self): self.sql = []
+        def executescript(self, sql): self.sql.append(sql)
+        def commit(self): pass
+    _d = _Ddl()
+    R.create_and_seed(_d)
+    ok("the saved-views table goes through the translated DDL path", _d.sql == [R._VIEWS_DDL])
+
+    from app.services import reports as OLD
+    _c = get_db()
+    _c.execute("PRAGMA case_sensitive_like=ON")          # LIKE as PostgreSQL does it
+    _w, _p, _ = R._filter_clauses({"filters": [R.filt("d", "D", "D", "D", "v")]}, {"d": "sEwIng"})
+    _w2, _p2 = OLD._build_where({"filters": [{"name": "d", "col": "v"}]}, {"d": "sEwIng"})
+    for _name, _sql, _args in (("report hub", "WHERE " + _w[0], _p), ("older reports", _w2, _p2)):
+        ok(_name + ": text filter ignores case",
+           _c.execute("SELECT COUNT(*) AS n FROM (SELECT 'Sewing A' AS v) t " + _sql, _args).fetchone()["n"] == 1)
+    _c.close()
+
 # ---------------------------------------------------------------------------
 # 8. HTTP: routes, raw status codes, permission refusal on ALL surfaces
 # ---------------------------------------------------------------------------
@@ -346,6 +364,11 @@ ok("a filter matching nothing renders the empty state, not a blank panel",
 
 r = admin.get("/reporting/no_such_report")
 ok("unknown report 404", r.status_code == 404, f"{r.status_code}")
+
+with admin.session_transaction() as _s:
+    _tok = _s.get("_csrf_token") or ""
+r = admin.post("/reporting/demo_rows/views", data={"name": " ", "qs": "", "_csrf": _tok}, follow_redirects=True)
+ok("a view that was not saved says so", "rpt.view_not_saved" in r.data.decode(), str(r.status_code))
 
 # permission refusal — HTML and every export format
 ok("HTML refused without the module permission",

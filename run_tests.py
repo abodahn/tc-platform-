@@ -18,9 +18,9 @@ SUITES = {
     "backend": ["-q", "--ignore=tests/e2e"],
     "security": ["-q", "tests/test_security_rbac.py", "tests/test_csrf_security.py", "tests/test_routes_access.py"],
     "qa": ["-q", "tests/test_qa_intelligence.py", "tests/test_qa_ai_features.py"],
-    "e2e": ["-q", "tests/e2e"],
+    "e2e": ["-q", "tests/e2e", "-m", "e2e"],          # pytest.ini leaves e2e out unless asked
     "cov": ["-q", "--ignore=tests/e2e", "--cov=app", "--cov-report=html", "--cov-report=term-missing"],
-    "all": ["-q"],
+    "all": ["-q", "-m", "e2e or not e2e"],
 }
 
 

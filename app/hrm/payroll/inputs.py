@@ -15,6 +15,7 @@ from app.db import utcnow
 from app.hrm import contracts as k
 from app.hrm.dbx import bulk_insert
 from app.hrm.payroll_engine import importing
+from app.tabular import TableError, check_unzipped
 
 from . import bell
 from .constants import INPUT_CODES, INPUT_SOURCES
@@ -41,8 +42,12 @@ def read_upload(filename, data, titles=None):
         rows, heads = [dict(r) for r in sheet], sheet.fieldnames or []
     elif name.endswith(".xlsx"):
         import openpyxl
+        try:
+            check_unzipped(data)
+        except TableError:
+            raise ValueError("file_too_big")
         try:                                        # read_only: the sheet itself is read in the loop, so a damaged one fails there
-            ws = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True).worksheets[0]
+            ws = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False).worksheets[0]
             heads = [str(h).strip() if h is not None else "" for h in next(ws.iter_rows(values_only=True), ())]
             while heads and not heads[-1]:          # one stray format far to the right makes every row 16,000 cells wide
                 heads.pop()

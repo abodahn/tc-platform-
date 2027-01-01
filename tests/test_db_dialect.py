@@ -11,6 +11,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import pytest  # noqa: E402
+
+from app import db  # noqa: E402
 from app.db import translate_ddl, _translate_sql, _NO_ID_TABLES  # noqa: E402
 
 
@@ -111,3 +114,53 @@ def test_every_table_without_id_is_listed():
             found |= _tables_without_id(f.read_text(encoding="utf-8-sig"))
     assert "proc_off_catalogue" in found and "mnt_settings" in found    # the scan sees something
     assert found - _NO_ID_TABLES == _KNOWN_NO_ID_GAPS
+
+
+class _Cur:
+    """Just enough cursor: the catalogue holds the given (table, column) pairs."""
+    def __init__(self, *have):
+        self.have, self.ran, self.hit = set(have), [], None
+
+    def execute(self, sql, params=()):
+        self.ran.append(sql)
+        self.hit = (1,) if tuple(params) in self.have else None
+
+    def fetchone(self):
+        return self.hit
+
+    def close(self):
+        pass
+
+
+def test_existing_column_is_refused_without_running_the_alter():
+    """REL-01: the ALTER locks the whole table even when the column is already there."""
+    errors = pytest.importorskip("psycopg2.errors")
+    for ddl in ("ALTER TABLE users ADD COLUMN sig_png TEXT",
+                "  alter table Users add column SIG_PNG text",
+                'ALTER TABLE users ADD COLUMN "sig_png" TEXT'):
+        cur = _Cur(("users", "sig_png"), ("Users", "sig_png"))      # to_regclass folds the table name
+        with pytest.raises(errors.DuplicateColumn):
+            db._refuse_existing_column(cur, ddl)
+        assert len(cur.ran) == 1 and "pg_attribute" in cur.ran[0]
+    for ddl in ("ALTER TABLE users ADD COLUMN sig_pn TEXT", "SELECT 1",
+                "ALTER TABLE users ALTER COLUMN sig_png TYPE TEXT"):
+        db._refuse_existing_column(_Cur(("users", "sig_png")), ddl)
+
+
+def test_boot_report_separates_expected_retryable_and_other(monkeypatch):
+    """REL-02: only a lock timeout / lost connection asks for another run."""
+    errors = pytest.importorskip("psycopg2.errors")
+    monkeypatch.setattr(db, "_is_pg", lambda: True)
+    db._boot_failure(ValueError("outside init_db"))                  # no report open: nothing to do
+    monkeypatch.setattr(db._BOOT, "report", {"failed": 0, "retry": False, "last": None}, raising=False)
+    report = db._BOOT.report
+    db._boot_failure(errors.DuplicateColumn("already exists"), "ALTER ...")
+    assert (report["failed"], report["retry"]) == (0, False)
+    bad = errors.UndefinedColumn("no such column")
+    db._boot_failure(bad, "SELECT source FROM mnt_labour LIMIT 1")   # a probe, answered by the ALTER after it
+    assert (report["failed"], report["retry"]) == (0, False)
+    db._boot_failure(bad, "SELECT ...")
+    db._boot_failure(bad)                                            # same error, caught again one level up
+    assert (report["failed"], report["retry"]) == (1, False)
+    db._boot_failure(errors.LockNotAvailable("lock timeout"), "ALTER ...")
+    assert (report["failed"], report["retry"]) == (2, True)

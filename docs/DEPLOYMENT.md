@@ -5,6 +5,7 @@
 $env:TC_ENV="production"; $env:TC_DEBUG="false"
 $env:TC_SECRET_KEY="<long-random-string>"
 $env:TC_PORT="8080"          # behind a reverse proxy on 80/443
+$env:TC_TRUSTED_PROXY="127.0.0.1"   # only with the proxy of section 2
 .\scripts\serve_production.ps1   # waitress (serve.py)
 ```
 
@@ -25,14 +26,26 @@ server {
   }
 }
 ```
-With `TC_ENV=production`, session cookies are flagged `Secure` (HTTPS-only).
+With `TC_ENV=production`, session cookies are flagged `Secure` (HTTPS-only), so sign-in
+does not work on plain http. `RUN_TC_PLATFORM.bat` also runs `serve.py`, but its first-run
+`.env` keeps `TC_ENV=development` so a single PC without HTTPS can sign in; set
+`TC_ENV=production` there once the proxy is in place.
+
+**`TC_TRUSTED_PROXY`** is the address the proxy connects from (`127.0.0.1` when it is on the
+same PC). Without it waitress drops the `X-Forwarded-*` headers and every visitor is recorded
+as `127.0.0.1`. The proxy must send both headers shown above; IIS (ARR) has to be told to send
+`X-Forwarded-Proto`. Leave it unset when there is no proxy, or visitors could forge their address.
+
+Over HTTPS in production the platform also sends HSTS: for a day after a visit the browser opens
+every address on that host name with https, whatever the port. Give the platform its own host name,
+or links such as `http://samename:8000` to the other apps stop opening.
 
 ## 3. Run as a Windows service (auto-start, restart on crash)
 Use **NSSM** (Non-Sucking Service Manager):
 ```powershell
 nssm install TCPlatform "C:\Program Files\Python314\python.exe" "D:\TC platform\tc-platform\serve.py"
 nssm set TCPlatform AppDirectory "D:\TC platform\tc-platform"
-nssm set TCPlatform AppEnvironmentExtra TC_ENV=production TC_DEBUG=false TC_PORT=8080
+nssm set TCPlatform AppEnvironmentExtra TC_ENV=production TC_DEBUG=false TC_PORT=8080 TC_TRUSTED_PROXY=127.0.0.1
 nssm start TCPlatform
 ```
 Do the same per integrated app, or run all in dev with `RUN_ALL_SYSTEMS.bat`.
@@ -63,6 +76,8 @@ them on every start, so they don't grow unbounded. Under NSSM, point
 Uploaded photos live in `tc-platform\uploads\` — include them in your backup.
 
 ## 7. Health & monitoring
+- `GET /api/health`: `bootstrap_failures` counts the database set-up steps that failed at start-up
+  (0 is normal; 1 on PostgreSQL until the price-search permission step is decided); each one is in the log as `schema bootstrap: ...`.
 - `GET /api/health` (platform) and `GET /api/status` (integrated apps) for load balancers.
 - `.\scripts\health_check.ps1` pings everything from the shell.
 

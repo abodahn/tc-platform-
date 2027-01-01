@@ -44,6 +44,7 @@ def test_aggregation_pulls_tags_and_dedups(app, monkeypatch):
         {"id": 7772, "severity": "warning", "title": "New ticket", "message": "y", "created_at": "2026-06-29"},
     ]}
     monkeypatch.setattr(notify.requests, "get", lambda url, timeout=None: _Resp(payload))
+    monkeypatch.setattr(notify.Config, "MUTED_SYSTEMS", set())  # itsm is muted by default
     rows = [{"is_integrated": 1, "base_url": "http://fake.local", "key": "itsm", "name_en": "IT Service Desk"}]
     with app.app_context():
         conn = get_db()

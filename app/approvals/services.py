@@ -1772,13 +1772,13 @@ def list_prs(status=None, requester=None, limit=500, q="", dept="", priority="",
         conn.close()
 
 
-def list_departments():
-    """Departments that appear on live requests, for the list's filter."""
+def list_request_departments():
+    """Departments that appear on live requests, for the list's filter (which compares them trimmed)."""
     conn = get_db()
     try:
         return [r["department"] for r in conn.execute(
-            "SELECT DISTINCT department FROM pr_requests WHERE is_active=1 AND "
-            "COALESCE(department, '') <> '' ORDER BY department").fetchall()]
+            "SELECT DISTINCT TRIM(department) AS department FROM pr_requests WHERE is_active=1 AND "
+            "TRIM(COALESCE(department, '')) <> '' ORDER BY 1").fetchall()]
     finally:
         conn.close()
 
@@ -2274,10 +2274,7 @@ def rename_dept(old, new):
     conn = get_db()
     try:
         conn.execute("UPDATE proc_resp_matrix SET department=? WHERE department=?", (new, old))
-        try:
-            conn.execute("UPDATE proc_budgets SET department=? WHERE department=?", (new, old))
-        except Exception:  # noqa: BLE001 — budgets table/column optional
-            pass
+        conn.execute("UPDATE proc_budgets SET department=? WHERE department=?", (new, old))
         conn.commit()
         return True, ""
     finally:
@@ -6084,8 +6081,9 @@ def list_sales_orders(limit=300):
     conn = get_db()
     try:
         rows = conn.execute(
-            "SELECT DISTINCT order_no FROM ord_orders WHERE order_no IS NOT NULL "
-            "AND order_no<>'' AND status NOT IN (%s) ORDER BY id DESC LIMIT ?"
+            # GROUP BY, not DISTINCT: PostgreSQL refuses DISTINCT ordered by a column it does not select
+            "SELECT order_no FROM ord_orders WHERE order_no IS NOT NULL "
+            "AND order_no<>'' AND status NOT IN (%s) GROUP BY order_no ORDER BY MAX(id) DESC LIMIT ?"
             % ",".join("?" * len(C.SO_CLOSED_STATUSES)),
             tuple(C.SO_CLOSED_STATUSES) + (limit,)).fetchall()
         return [r["order_no"] for r in rows]

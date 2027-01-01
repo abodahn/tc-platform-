@@ -9,7 +9,7 @@ import shutil
 import time
 from pathlib import Path
 
-from flask import Flask, request
+from flask import Flask, abort, request
 
 from config import Config
 from app.db import init_db
@@ -83,6 +83,7 @@ def create_app():
     # successfully reaches the database.
     app._db_ready = False
     app._db_boot_error = None
+    app._db_boot_failed = 0      # bootstrap steps that failed and were skipped (/api/health)
 
     # get_db() hands every caller in a request the SAME connection; this is what
     # gives it back to the pool at the end. Without it the pool drains and every
@@ -114,11 +115,18 @@ def create_app():
 
     def _bootstrap_schema():
         try:
-            init_db()
             from app.auth import reset_user_columns
-            reset_user_columns()  # Bootstrap can add columns after the first user lookup.
             from app.security import refresh_db_roles
-            refresh_db_roles()           # load admin-managed roles overlay
+            # A step lost to a lock timeout or a dropped connection gets two more runs, then the
+            # app is ready anyway: the scheduler does nothing at all until _db_ready.
+            for wait in (30, 30, 0):
+                app._db_boot_failed, retry = init_db()
+                reset_user_columns()  # Bootstrap can add columns after the first user lookup.
+                refresh_db_roles()           # load admin-managed roles overlay
+                if not (retry and wait):
+                    break
+                app.logger.warning("schema bootstrap: a step timed out, running it again in %d s", wait)
+                time.sleep(wait)
             app._db_ready = True
             app._db_boot_error = None
         except Exception as exc:  # noqa: BLE001
@@ -150,6 +158,17 @@ def create_app():
     # by any guard below still counts, and its time is the whole time.
     from app import livemon
     livemon.init_app(app)
+
+    # Signed-out account forms: no body needs more than a few KB. Before CSRF, which reads the form.
+    @app.before_request
+    def _small_account_forms():
+        if request.method == "POST" and request.endpoint in (
+                "auth.login", "accounts.signup", "accounts.resend_verification",
+                "accounts.forgot_password", "accounts.reset_password"):
+            if request.content_length is None:
+                abort(411)
+            if request.content_length > 64 * 1024:
+                abort(413)
 
     # CSRF protection for all state-changing requests
     from app.csrf import init_csrf
@@ -241,6 +260,10 @@ def create_app():
         resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         resp.headers.setdefault("X-XSS-Protection", "0")
+        # The proxy's header, not request.is_secure: there is no ProxyFix, so that reads False on
+        # the cloud. Short, and this host only: other company subdomains may still use http.
+        if Config.IS_PRODUCTION and request.headers.get("X-Forwarded-Proto", "").startswith("https"):
+            resp.headers.setdefault("Strict-Transport-Security", "max-age=86400")
         return resp
 
     # --- Blueprints ---

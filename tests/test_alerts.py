@@ -27,7 +27,7 @@ def test_dispatch_sends_once_then_dedups(app, monkeypatch):
     with app.app_context():
         conn = get_db()
         conn.execute("INSERT INTO notifications (severity, module, title, message, created_at, alerted) "
-                     "VALUES ('critical','monitoring','E2E Server down','heartbeat lost','2026-06-29',0)")
+                     "VALUES ('critical','assets','E2E Server down','heartbeat lost','2026-06-29',0)")
         conn.commit(); conn.close()
         n1 = alerts.dispatch_pending_alerts()
         n2 = alerts.dispatch_pending_alerts()
@@ -51,7 +51,7 @@ def test_webhook_used_when_configured(app, monkeypatch):
     with app.app_context():
         conn = get_db()
         conn.execute("INSERT INTO notifications (severity, module, title, message, created_at, alerted) "
-                     "VALUES ('critical','itsm','Webhook test','x','2026-06-29',0)")
+                     "VALUES ('critical','assets','Webhook test','x','2026-06-29',0)")
         conn.commit(); conn.close()
         alerts.dispatch_pending_alerts()
     assert any(p.get("title") == "Webhook test" for p in posted)

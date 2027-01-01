@@ -660,6 +660,8 @@ def run():
         post(mgr, f"/hr/me/time-requests/{tj['id']}/decide", {"decision": "reject", "reason": "no note"})
         c = get_db()
         c.execute("UPDATE hrm_overtime SET status='rejected' WHERE status='pending' AND work_date LIKE ?", (P + "%",))
+        # early in a month the punches above fall in the month being closed: their exceptions are old enough too
+        c.execute("UPDATE hrm_att_exceptions SET created_at='2026-01-01 00:00:00' WHERE work_date LIKE ?", (P + "%",))
         c.commit()
         c.close()
         rr = post(ta, "/hr/time/periods/close", {"period": P})

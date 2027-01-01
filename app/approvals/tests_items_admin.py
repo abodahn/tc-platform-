@@ -244,9 +244,13 @@ def run():
         rows, total = IA.search_items(conn, "NEW-77")
         _, all_active = IA.search_items(conn, "")
         by_name, _ = IA.search_items(conn, "bearing")
+        conn.execute("PRAGMA case_sensitive_like=ON")          # LIKE as PostgreSQL does it
+        any_case = [IA.search_items(conn, q_)[1] for q_ in ("new-77", "BEARING")]
+        conn.execute("PRAGMA case_sensitive_like=OFF")
         page2, _ = IA.search_items(conn, "", limit=1, offset=1)
         conn.close()
     chk("search by code finds it", total == 1 and rows[0]["code"] == "NEW-77", total)
+    chk("search ignores case under PostgreSQL's LIKE too", min(any_case) >= 1, any_case)
     chk("search by name finds it", any("EXIST-1" == r["code"] for r in by_name),
         [r["code"] for r in by_name])
     chk("a blank search still pages rather than returning everything",

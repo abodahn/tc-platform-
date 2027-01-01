@@ -446,19 +446,20 @@ def main():
         print("\n--- 9. budgets, forecasts, delegations, fast signatures ---------------")
 
         # budgets (proc_view): usage board + header total for full-money readers only
-        svc.set_budget("IT", 1000, period="2026")
+        year = str(datetime.now(timezone.utc).year)          # the page lists the newest year first
+        svc.set_budget("IT", 1000, period=year)
         views_ok("proc-budgets", "/procurement/budgets", "lv.super")
         views_ok("proc-budgets", "/procurement/budgets", "lv.keeper")
         bs = [x for x in trs(GET("lv.super", "/procurement/budgets").get_data(as_text=True)) if 'data-lv-group-dept="IT|' in x]
         bk_html = GET("lv.keeper", "/procurement/budgets").get_data(as_text=True)
         bk = [x for x in trs(bk_html) if 'data-lv-group-dept="IT|' in x]
         ok("budgets: super admin boards by usage band, grouped by year / department / currency",
-           bs and re.search(r'data-lv-board="(over|near|under)\|', bs[0]) and 'data-lv-group-period="2026|' in bs[0]
+           bs and re.search(r'data-lv-board="(over|near|under)\|', bs[0]) and 'data-lv-group-period="%s|' % year in bs[0]
            and 'data-lv-group-dept="IT|' in bs[0] and 'data-lv-group-ccy="EGP|' in bs[0], bs[:1])
         ok("budgets: super admin row carries the budget in its currency",
            bs and 'data-lv-amount="1000.00" data-lv-ccy="EGP"' in bs[0], bs[:1])
         ok("budgets: the store (not full money) boards by year, no amount, no usage band",
-           bk and 'data-lv-board="2026|' in bk[0] and "data-lv-amount" not in bk_html
+           bk and 'data-lv-board="%s|' % year in bk[0] and "data-lv-amount" not in bk_html
            and not re.search(r'data-lv-board="(over|near|under)\|', bk_html), bk[:1])
         refused("/procurement/budgets", "lv.desk")
 

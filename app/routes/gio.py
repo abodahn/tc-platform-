@@ -6,6 +6,7 @@ this same blueprint and lists its tiles in app/gio/<lane>/__init__.py TILES).
 import importlib
 import os
 import time
+from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 
@@ -41,7 +42,8 @@ def flash_res(res, ok_key="gio.msg.saved"):
 
 def safe_back(default):
     ref = request.referrer or ""
-    return ref if ref.startswith(request.host_url) else default
+    # host only: behind the TLS proxy host_url says http while the browser says https
+    return ref if urlsplit(ref).netloc == request.host else default
 
 
 # ------------------------------------------------------------------- summary

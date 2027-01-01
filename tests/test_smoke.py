@@ -52,6 +52,32 @@ def test_app_health_public(client):
     assert r.get_json()["ok"] is True
 
 
+@pytest.mark.parametrize("runs, last", [
+    ([(1, True), (0, False)], 0),                       # the second run got the lock
+    ([(1, True), (1, True), (1, True), None], 1),       # never: ready anyway after three runs
+    ([(2, False), None], 2),                            # not a lock problem: no second run
+])
+def test_bootstrap_retry_is_capped_and_ends_ready(monkeypatch, runs, last):
+    import app as pkg
+    left = list(runs)
+    monkeypatch.setattr(pkg, "init_db", lambda: left.pop(0))
+    monkeypatch.setattr(pkg.time, "sleep", lambda s: None)
+    a = create_app()
+    assert a._db_ready is True and left in ([], [None])
+    h = a.test_client().get("/api/health").get_json()
+    assert h["schema_ready"] is True and h["bootstrap_failures"] == last
+
+
+def test_hsts_only_in_production_over_https(client, monkeypatch):
+    def hsts(**headers):
+        return client.get("/login", headers=headers).headers.get("Strict-Transport-Security")
+    https = {"X-Forwarded-Proto": "https"}
+    assert hsts(**https) is None                        # development
+    monkeypatch.setattr(Config, "IS_PRODUCTION", True)
+    assert hsts() is None and hsts(**{"X-Forwarded-Proto": "http"}) is None
+    assert hsts(**https) == "max-age=86400"
+
+
 def test_login_page_renders(client):
     r = client.get("/login")
     assert r.status_code == 200

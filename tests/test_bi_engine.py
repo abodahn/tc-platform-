@@ -35,6 +35,45 @@ def test_reader_rejects_unknown_type():
         pass
 
 
+def test_crafted_xlsx_is_refused_by_every_reader(monkeypatch):
+    import zipfile
+    import openpyxl
+    import pytest
+    from app import tabular
+    from app.hrm.payroll import inputs
+
+    wb = openpyxl.Workbook()
+    wb.active.append(["employee_code", "x"])
+    wb.active.append(["1", "2"])
+    good = io.BytesIO()
+    wb.save(good)
+    assert reader.read_bytes(good.getvalue())[1] == [["1", "2"]]
+    assert len(inputs.read_upload("a.xlsx", good.getvalue())) == 1
+
+    def sheet(body):
+        out = io.BytesIO()
+        with zipfile.ZipFile(good) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+            for name in src.namelist():
+                dst.writestr(name, src.read(name) if name != "xl/worksheets/sheet1.xml" else
+                             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                             "<sheetData>%s</sheetData></worksheet>" % body)
+        return out.getvalue()
+
+    bomb = sheet(" " * (tabular.MAX_PART + 1))
+    assert len(bomb) < 100_000
+    with pytest.raises(tabular.TableError, match="too large"):
+        tabular.read_grid(bomb)
+    with pytest.raises(reader.ReadError, match="too large"):
+        reader.read_bytes(bomb)
+    with pytest.raises(ValueError, match="file_too_big"):
+        inputs.read_upload("a.xlsx", bomb)
+    # blank rows cost almost no XML, so the rows kept have their own ceiling
+    monkeypatch.setattr(tabular, "MAX_GRID", 120 * 1000)
+    assert len(tabular.read_grid(sheet("<row></row>" * 1000))[0]) == 1000
+    with pytest.raises(tabular.TableError, match="too large"):
+        tabular.read_grid(sheet("<row></row>" * 1001))
+
+
 # --- profiler ---
 def test_profile_types():
     prof = profiler.profile(COLS, _rows())
